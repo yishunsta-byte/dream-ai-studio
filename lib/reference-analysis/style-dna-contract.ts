@@ -202,10 +202,16 @@ export type StyleDnaUsageGeneration = {
 export const styleDnaGenerationFailures = ["generation_not_sent", "generation_submission_unknown", "generation_result_lost",
   "content_rejected", "provider_busy", "provider_rejected", "invalid_model_response"] as const;
 export type StyleDnaGenerationFailure = typeof styleDnaGenerationFailures[number];
+/** P2-02 A1: the provider's own image bytes, kept as received (no re-encoding) in dream_style_dna.originals.
+ * Absent on tests saved before style-dna/0006 or without that table. The bytes never leave the server through this DTO. */
+export const styleDnaProviderImageMimes = ["image/png", "image/jpeg", "image/webp"] as const;
+export type StyleDnaProviderImage = { mime: (typeof styleDnaProviderImageMimes)[number]; sha256: string; width: number; height: number;
+  byteLength: number };
 export type StyleDnaTestResult = {
   id: string; revision: number; model: StyleDnaResultModel; original: StyleDnaMedia; image: StyleDnaMedia; createdAt: string;
   basis?: StyleDnaTestBasis;
   generation?: StyleDnaGeneration | StyleDnaUsageGeneration;
+  providerImage?: StyleDnaProviderImage;
 };
 export type StyleDnaRecord = {
   id: string; title: string; revision: number; mode: StyleDnaOptions["mode"]; original: StyleDnaMedia;

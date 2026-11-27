@@ -43,6 +43,10 @@ describe("FLUX.2 pro provider boundary", () => {
     expect(result.png).toEqual({ width: 1024, height: 1024, byteLength: png.length,
       sha256: createHash("sha256").update(png).digest("hex") });
     expect(result.image).toMatchObject({ width: 1024, height: 1024, mime: "image/webp" });
+    // P2-02 A1: the downloaded PNG is kept byte for byte.
+    expect(result.source.bytes.equals(png)).toBe(true);
+    expect(result.source.meta).toEqual({ mime: "image/png", width: 1024, height: 1024, byteLength: png.length,
+      sha256: createHash("sha256").update(png).digest("hex") });
   });
 
   it("retries a transient poll without repeating the submission", async () => {
