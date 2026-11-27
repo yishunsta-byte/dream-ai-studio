@@ -42,6 +42,12 @@ export function a2InstallApprovalHash(targetHash: string, bundle: Readonly<{ sha
  */
 function bindA2Target(input: MigrationTarget) {
   if (input.profile !== "managed-session-live") throw new Error("A2_INSTALL_TARGET");
+  // Raw text first: the WHATWG URL parser silently drops tab/CR/LF anywhere and trims C0 controls and spaces at both ends,
+  // so a DSN must already be fully percent-encoded. Any control character, space or DEL in the raw DSN or in a raw binding
+  // value is refused before the URL parser or the shared check sees it.
+  const unsafe = (value: unknown) => typeof value !== "string" || [...value].some(ch => ch.codePointAt(0)! <= 0x20 || ch.codePointAt(0) === 0x7f);
+  if (unsafe(input.connectionString) || [input.projectRef, input.sessionHost, input.sessionPort, input.sessionDatabase, input.sessionUsername,
+    input.sessionRole].some(unsafe)) throw new Error("A2_INSTALL_TARGET");
   const target = inspectMigrationTarget(input);
   const url = new URL(input.connectionString);
   const decode = (value: string) => {

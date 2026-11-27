@@ -95,6 +95,35 @@ for (const [name, raw] of [["bad percent escape", "Pw%zz9"], ["truncated escape"
     results[name + " " + mode] = result;
   }
 }
+// Raw control characters the URL parser would silently drop (tab/CR/LF anywhere) or trim (C0 and space at either end):
+// refused on the raw text before the URL parser and the shared check, in every mode.
+const url = base.DREAM_A2_INSTALL_URL;
+const rawCases = {
+  "raw LF in password": url.replace(secret, "CliOnly\nPw9876"),
+  "raw CR in password": url.replace(secret, "CliOnly\rPw9876"),
+  "raw tab in password": url.replace(secret, "CliOnly\tPw9876"),
+  "raw CRLF in password": url.replace(secret, "CliOnly\r\nPw9876"),
+  "raw tab in host": url.replace(host, "aws-0-test\t-region-1.pooler.supabase.com"),
+  "raw LF in host": url.replace(host, "aws-0-test-region-1.pooler.\nsupabase.com"),
+  "raw CR in host": url.replace(host, "aws-0-test-region-1\r.pooler.supabase.com"),
+  "leading C0 control": "\u0001" + url,
+  "leading space": " " + url,
+  "trailing space": url + " ",
+  "trailing tab": url + "\t",
+  "trailing LF": url + "\n",
+  "trailing DEL": url + "\u007f",
+};
+for (const [name, dsn] of Object.entries(rawCases)) {
+  // The parser-normalized form of each of these would equal the approved DSN, so the approved hashes are supplied too.
+  const env = { ...approved, DREAM_A2_INSTALL_URL: dsn };
+  for (const mode of ["plan", "dry-run", "apply"]) {
+    const result = run([mode], env, [secret, dsn.trim()]);
+    assert.deepEqual([result.status, result.record.ok, result.record.code, result.record.outcome, result.record.submitted ?? false, result.attempts],
+      [1, false, "A2_INSTALL_TARGET", "not-applied", false, 0], name + " " + mode);
+    results[name + " " + mode] = result;
+  }
+}
+
 // A correctly encoded password (@ / : % and UTF-8) passes plan and dry-run with the same hashes (the password is not hashed);
 // apply reaches the network once with it (blocked here; the PG17 test logs in with such a password for real).
 const decoded = "p@ss/w:ö%rd";
