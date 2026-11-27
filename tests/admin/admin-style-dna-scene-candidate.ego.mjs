@@ -244,8 +244,14 @@ try {
     await check(CONSENT);
     await register(5, "original_missing");
     v = await panel();
-    assert.match(v.alerts.join(" "), /원본 파일을 보존하기 전에 만들어져서 장면 후보로 올릴 수 없어요/);
+    assert.deepEqual(v.alerts, ["이 결과는 원본 파일이 보존되지 않아 장면 후보로 올릴 수 없어요. '결과 테스트'의 '공정 시작'으로 이미지를 새로 만든 뒤, 새 결과에서 다시 등록해 주세요."]);
     assert.equal(v.recheck, null, "거절은 보류로 남기지 않음");
+    // 안내한 동선이 이 화면에 실제로 있다: 결과 테스트의 '공정 시작' 단추는 있고, 이 후보에 없는 '같은 설정으로 다시 생성' 단추는 없다
+    assert.deepEqual(await page.evaluate((TS) => { const names = [...eval(TS).querySelectorAll("button")].map((item) => item.textContent.trim());
+      return [names.some((name) => name.startsWith("공정 시작")), names.includes("같은 설정으로 다시 생성"), /같은 설정으로 다시 생성/.test(eval(TS).innerText)]; }, TS), [true, false, false]);
+    // 거절 뒤 기존 상태: 프로젝트·장면 선택은 그대로, 자동 재전송 없음
+    assert.deepEqual(await page.evaluate(([PROJECT, SCENE]) => [eval(PROJECT).value, eval(SCENE).value], [PROJECT, SCENE]), [P1, S2]);
+    assert.equal((await posts()).length, 5, "거절 뒤 추가 POST 0");
     const reads = (await log()).filter((row) => row.method === "GET" && row.path.endsWith("/scenes")).length;
     await page.evaluate(() => { window.__scene.queue = ["stale"]; });
     await check(CONSENT);

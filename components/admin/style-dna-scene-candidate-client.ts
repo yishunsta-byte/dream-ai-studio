@@ -72,7 +72,7 @@ export async function sendCandidate(recordId: string, testId: string, body: Cand
 export const candidateMessages: Record<CandidateCode, string> = {
   not_found: "그 프로젝트나 이 시험 기록을 찾지 못했어요. 목록을 다시 불러와 주세요.",
   forbidden: "이 계정은 장면 후보를 올릴 권한이 없어요.",
-  original_missing: "이 결과는 원본 파일을 보존하기 전에 만들어져서 장면 후보로 올릴 수 없어요. '같은 설정으로 다시 생성'으로 새로 만든 결과는 올릴 수 있어요.",
+  original_missing: "이 결과는 원본 파일이 보존되지 않아 장면 후보로 올릴 수 없어요. '결과 테스트'의 '공정 시작'으로 이미지를 새로 만든 뒤, 새 결과에서 다시 등록해 주세요.",
   stale_project_revision: "그사이 프로젝트가 바뀌었어요. 장면 목록을 다시 불러온 뒤 다시 등록해 주세요(새 요청으로 보내요).",
   request_conflict: "같은 요청 번호로 다른 내용이 처리돼 있어요. 장면을 다시 골라 새로 등록해 주세요.",
   stage_locked: "이 프로젝트의 장면 제작 단계가 닫혀 있어서 후보를 올릴 수 없어요.",
