@@ -65,7 +65,8 @@ export async function runA2Install(options: A2InstallRunOptions): Promise<A2Inst
   if (!hex64.test(options.expectedApprovalHash) || options.expectedApprovalHash !== approvalHash) {
     return record({ outcome: "not-applied", code: "A2_INSTALL_APPROVAL", ...bound });
   }
-  if (options.dryRun) return record({ outcome: "not-applied", code: "A2_INSTALL_DRY_RUN", ...bound });
+  // A valid dry-run is a success: every binding matched and nothing was sent.
+  if (options.dryRun) return Object.freeze({ ...record({ outcome: "not-applied", code: "A2_INSTALL_DRY_RUN", ...bound }), ok: true });
 
   // 2. One verified TLS connection. servername comes from the bound host (pg sets it for a non-IP host).
   const url = new URL(options.target.connectionString);
