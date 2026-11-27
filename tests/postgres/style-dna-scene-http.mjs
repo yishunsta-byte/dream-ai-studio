@@ -1,4 +1,4 @@
-/* global console, process, URL, Buffer, setTimeout */
+/* global console, process, URL, Buffer, setTimeout, Response */
 // P2-02 A2 real Next production build + TLS PG17: a kept Style DNA test image becomes a shorts scene result candidate.
 // Run: node --conditions=react-server --import tsx tests/postgres/style-dna-scene-http.mjs (P102_PG_BIN, D-drive TEMP).
 import assert from "node:assert/strict";
@@ -212,11 +212,12 @@ export async function verifyStyleDnaScene(context, approval) {
     }
     const byName = Object.fromEntries(tests.map(t => [t.name, t]));
 
-    const profile = { ...approval.env };
+    const profile = { ...approval.env }, secrets = {};
     for (const [role, prefix] of [["dream_scene_result_app", "DREAM_SCENE_RESULT"], ["dream_style_dna_app", "DREAM_STYLE_DNA"],
       ["dream_style_dna_scene_app", "DREAM_STYLE_DNA_SCENE"]]) {
       const secret = randomBytes(25).toString("hex");
       await admin.query("ALTER ROLE " + role + " LOGIN PASSWORD '" + secret + "'");
+      secrets[role] = secret;
       const dsn = new URL(approval.env.DREAM_PROJECT_PLAN_DB_URL);
       dsn.username = role;
       dsn.password = secret;
@@ -394,6 +395,63 @@ export async function verifyStyleDnaScene(context, approval) {
       evidence.concurrentStaging = { both: [201, 201], oneAsset: true, lateWriteRecleaned: true, bucketStaging: 0, ledgerClosed: true };
       evidence.retry = { staleRevision: "409 replayed", betweenUpload: "503 → in_progress for other id → 201 same id", afterCommit: "503 → 201 same id, no upload",
         race: raced.map(r => r.status), sameIdRace: twins.map(t => t.status) };
+
+      // P2-02 A1 GPT Image: a new result goes through the real GPT adapter (synthetic transport, no provider) and the real
+      // Style DNA store as its login, with the kept PNG; it then registers. A GPT result saved without it (as before this
+      // change) is still 409 original_missing.
+      {
+        const { createGptImageAdapter, gptImageEstimate, gptImageModelId, gptImageOutput } = await import("../../lib/reference-analysis/style-dna-gpt-image-provider.ts");
+        const { createStyleDnaStore } = await import("../../lib/reference-analysis/style-dna-store.ts");
+        const gptPng = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: "#4a7b6e" } }).png().toBuffer();
+        let providerCalls = 0;
+        const send = async () => {
+          providerCalls++;
+          return new Response(JSON.stringify({ created: 1, data: [{ b64_json: gptPng.toString("base64") }],
+            usage: { input_tokens: 50, input_tokens_details: { text_tokens: 40, image_tokens: 10 }, output_tokens: 823, total_tokens: 873 } }),
+          { status: 200, headers: { "content-type": "application/json" } });
+        };
+        const store = createStyleDnaStore({ connect: async () => {
+          const client = await connect("dream_style_dna_app", secrets.dream_style_dna_app);
+          client.release = () => { void client.end(); };
+          return client;
+        } });
+        const save = async keep => {
+          const generated = await createGptImageAdapter(send).generate({ apiKey: "sk-fixture-not-a-key", prompt: "A warm alley." });
+          const requestId = v7(), testId = v7();
+          assert.equal(await store.reserve(owner, requestId, sha(requestId), recordId, "gpt-image-2.6"), undefined);
+          const test = { id: testId, revision: 2, model: "gpt-image-2.6", createdAt: new Date().toISOString(), original: media(preview),
+            image: media(generated.image.bytes), generation: { provider: "openai", modelId: gptImageModelId, size: gptImageOutput.size,
+              png: generated.png, usage: generated.usage, estimate: { ...gptImageEstimate(), referenceCount: 0 },
+              ...(generated.actualCostMicros !== undefined && { actualCostMicros: generated.actualCostMicros }), billing: "unconfirmed" } };
+          const outcome = await store.finish(owner, requestId,
+            { kind: "test", recordId, test, image: generated.image.bytes, ...(keep && { source: generated.source }) }, recordId);
+          assert.equal(outcome.status, 201);
+          return { requestId, testId, saved: outcome.body.test };
+        };
+        const fresh = await save(true), legacy = await save(false);
+        assert.deepEqual(fresh.saved.providerImage, { mime: "image/png", sha256: sha(gptPng), width: 1024, height: 1024, byteLength: gptPng.length });
+        assert.equal(legacy.saved.providerImage, undefined);
+        const keptRows = async () => (await admin.query("SELECT test_id,sha256,image FROM dream_style_dna.originals WHERE test_id=ANY($1::uuid[])",
+          [[fresh.testId, legacy.testId]])).rows.map(row => [row.test_id, row.sha256, Buffer.compare(row.image, gptPng)]);
+        assert.deepEqual(await keptRows(), [[fresh.testId, sha(gptPng), 0]]);
+        // The same request id replays the saved answer: no second save, still one kept row, no extra provider call.
+        const replayed = await store.reserve(owner, fresh.requestId, sha(fresh.requestId), recordId, "gpt-image-2.6");
+        assert.deepEqual(replayed?.body?.test?.providerImage, fresh.saved.providerImage);
+        assert.deepEqual([await keptRows(), providerCalls], [[[fresh.testId, sha(gptPng), 0]], 2]);
+        const gptBefore = await versions();
+        assert.deepEqual(await body(post(legacy.testId, input(scenes[0])), 409), { code: "original_missing" });
+        assert.equal(await versions(), gptBefore);
+        const gptRequest = input(scenes[0]);
+        const gptCreated = await body(post(fresh.testId, gptRequest), 201);
+        const gptAsset = (await admin.query("SELECT mime,sha256,size_bytes,width,height,file_path FROM dream.assets WHERE id=$1", [gptCreated.assetId])).rows[0];
+        assert.deepEqual([gptCreated.outcome, gptAsset.mime, gptAsset.sha256, Number(gptAsset.size_bytes), Number(gptAsset.width), Number(gptAsset.height)],
+          ["created", "image/png", sha(gptPng), gptPng.length, 1024, 1024]);
+        assert(files.get(gptAsset.file_path).bytes.equals(gptPng), "registered GPT asset is the provider PNG byte for byte");
+        assert.deepEqual(await body(post(fresh.testId, gptRequest), 200), { ...gptCreated, outcome: "replayed" });
+        assert.equal(await versions(), gptBefore + 1);
+        evidence.gptImage = { keptSha256: sha(gptPng), keptRows: 1, sameIdReplayRows: 1, providerCalls: 2, legacyGpt: 409, newGpt: 201, replay: 200,
+          assetBytesIdentical: true };
+      }
     });
 
     // Login scope: no table privilege, no rows visible outside the owner's functions; register keeps its two grantees.
