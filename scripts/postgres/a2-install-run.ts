@@ -34,9 +34,30 @@ export function a2InstallApprovalHash(targetHash: string, bundle: Readonly<{ sha
   return sha(JSON.stringify({ runner: "a2-install-v1", targetHash, bundleSha256: bundle.sha256, files: bundle.files }));
 }
 
+/**
+ * The one DSN parse every mode uses before anything else: the shared managed-session-live check (inspectMigrationTarget,
+ * unchanged for its other callers) plus a strict decode of the password, which that check only tests for presence.
+ * A malformed percent escape or invalid UTF-8 anywhere in the user, database or password throws here, so plan, dry-run and
+ * apply refuse it alike and apply connects with exactly these decoded values. The values never leave this object.
+ */
+function bindA2Target(input: MigrationTarget) {
+  if (input.profile !== "managed-session-live") throw new Error("A2_INSTALL_TARGET");
+  const target = inspectMigrationTarget(input);
+  const url = new URL(input.connectionString);
+  const decode = (value: string) => {
+    const decoded = decodeURIComponent(value);
+    if (!decoded || [...decoded].some(ch => ch.codePointAt(0)! < 0x20 || ch.codePointAt(0) === 0x7f)) throw new Error("A2_INSTALL_TARGET");
+    return decoded;
+  };
+  const dsn = Object.freeze({ host: url.hostname, port: target.port, database: target.database, user: decode(url.username),
+    password: decode(url.password) });
+  if (dsn.host !== input.sessionHost || dsn.user !== input.sessionUsername || dsn.database !== input.sessionDatabase) throw new Error("A2_INSTALL_TARGET");
+  return { target, dsn };
+}
+
 /** Binding values reviewers compare before approval; reads no network and no secret beyond parsing the URL. */
 export async function planA2Install(options: Omit<A2InstallRunOptions, "expectedTargetHash" | "expectedApprovalHash" | "dryRun">) {
-  const target = inspectMigrationTarget({ ...options.target, profile: "managed-session-live" });
+  const { target } = bindA2Target({ ...options.target, profile: "managed-session-live" });
   const bundle = await a2InstallBundle({ projectRef: options.target.projectRef ?? "", database: target.database, installer: target.username,
     policy: options.policy });
   return Object.freeze({ targetHash: target.targetHash, approvalHash: a2InstallApprovalHash(target.targetHash, bundle), bundleSha256: bundle.sha256 });
@@ -46,10 +67,10 @@ export async function runA2Install(options: A2InstallRunOptions): Promise<A2Inst
   const record = (fields: Partial<A2InstallRecord> & { outcome: A2InstallOutcome; code: string }): A2InstallRecord => Object.freeze({
     ok: fields.outcome === "committed", targetHash: null, approvalHash: null, bundleSha256: null, submitted: false, sqlstate: null, detail: null, ...fields });
   // 1. Binding, before any network access.
-  if (options.target.profile !== "managed-session-live") return record({ outcome: "not-applied", code: "A2_INSTALL_TARGET" });
-  let target: ReturnType<typeof inspectMigrationTarget>;
-  try { target = inspectMigrationTarget(options.target); }
+  let bound0: ReturnType<typeof bindA2Target>;
+  try { bound0 = bindA2Target(options.target); }
   catch { return record({ outcome: "not-applied", code: "A2_INSTALL_TARGET" }); }
+  const { target, dsn } = bound0;
   if (!hex64.test(options.expectedTargetHash) || options.expectedTargetHash !== target.targetHash) {
     return record({ outcome: "not-applied", code: "A2_INSTALL_TARGET", targetHash: target.targetHash });
   }
@@ -69,9 +90,7 @@ export async function runA2Install(options: A2InstallRunOptions): Promise<A2Inst
   if (options.dryRun) return Object.freeze({ ...record({ outcome: "not-applied", code: "A2_INSTALL_DRY_RUN", ...bound }), ok: true });
 
   // 2. One verified TLS connection. servername comes from the bound host (pg sets it for a non-IP host).
-  const url = new URL(options.target.connectionString);
-  const client = new pg.Client({ host: url.hostname, port: target.port, database: target.database,
-    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
+  const client = new pg.Client({ host: dsn.host, port: dsn.port, database: dsn.database, user: dsn.user, password: dsn.password,
     ssl: { rejectUnauthorized: true, ca: options.ca }, connectionTimeoutMillis: 10_000, application_name: "dream-a2-install" });
   let broken = false;
   client.on("error", () => { broken = true; });

@@ -1,20 +1,25 @@
 /* global console, process, URL */
 // P2-02 A2 install runner CLI: real child processes, synthetic managed-session-live target, no database.
-// Every child runs with a preload that records any outbound socket connect (and refuses it), so "network 0" is checked
-// in the CLI process itself. Checks exit codes and the one-line JSON record of plan, valid dry-run and invalid inputs.
+// Every child runs with a preload that records any outbound socket connect (and refuses it) into a side file, so
+// "network 0" is checked in the CLI process itself while stdout carries one JSON line and stderr stays empty.
+// Covers exit codes and records of plan, valid dry-run, invalid inputs and the DSN password decoding.
 // Run: node tests/postgres/a2-install-run-cli.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const cli = fileURLToPath(new URL("../../scripts/postgres/a2-install-run.ts", import.meta.url));
-const guard = "data:text/javascript," + encodeURIComponent(`import net from "node:net";
-let attempts = 0;
-const original = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function () { attempts++; process.nextTick(() => this.destroy(new Error("network blocked in CLI test"))); return this; };
-process.on("exit", () => process.stderr.write("A2_CLI_SOCKET_ATTEMPTS=" + attempts + "\\n"));
-void original;`);
+const guard = "data:text/javascript," + encodeURIComponent([
+  'import net from "node:net";',
+  'import { writeFileSync } from "node:fs";',
+  "let attempts = 0;",
+  'net.Socket.prototype.connect = function () { attempts++; process.nextTick(() => this.destroy(new Error("network blocked in CLI test"))); return this; };',
+  'process.on("exit", () => writeFileSync(process.env.A2_CLI_SOCKET_FILE, String(attempts)));',
+].join("\n"));
 const ref = "abcdefghijklmnopqrst", host = "aws-0-test-region-1.pooler.supabase.com", secret = "CliOnlyPw9876";
 const base = {
   DREAM_A2_INSTALL_URL: `postgresql://p102_migrate.${ref}:${secret}@${host}:5432/postgres`, DREAM_A2_INSTALL_PROJECT_REF: ref,
@@ -25,14 +30,19 @@ const base = {
   DREAM_A2_INSTALL_POLICY_DIGEST: "f0a14de1d712047dea81f9114ace0378be12846923b80f31718025156ba4f555",
 };
 const keep = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(SYSTEMROOT|WINDIR|SYSTEMDRIVE|COMSPEC|TEMP|TMP|PATH)$/i.test(name)));
-function run(args, env) {
+const scratch = mkdtempSync(join(tmpdir(), "a2-cli-"));
+let runs = 0;
+function run(args, env, secrets = [secret]) {
+  const socketFile = join(scratch, "sockets-" + ++runs);
   const child = spawnSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "--import", guard, cli, ...args],
-    { cwd: root, env: { ...keep, ...env }, encoding: "utf8", windowsHide: true, timeout: 60000 });
+    { cwd: root, env: { ...keep, ...env, A2_CLI_SOCKET_FILE: socketFile }, encoding: "utf8", windowsHide: true, timeout: 60000 });
+  // One JSON line on stdout, nothing on stderr (no URIError, no stack, no value).
   const lines = child.stdout.trim().split(/\r?\n/);
-  assert.equal(lines.length, 1, child.stdout + child.stderr);
-  const attempts = Number(/A2_CLI_SOCKET_ATTEMPTS=(\d+)/.exec(child.stderr)?.[1]);
-  for (const value of [secret, env.DREAM_A2_INSTALL_URL, "CLI-TEST"].filter(Boolean)) {
-    assert.equal(child.stdout.includes(value) || child.stderr.includes(value), false, "secret in output");
+  assert.equal(lines.length, 1, child.stdout);
+  assert.equal(child.stderr, "", "stderr must be empty");
+  const attempts = Number(readFileSync(socketFile, "utf8"));
+  for (const value of [...secrets, env.DREAM_A2_INSTALL_URL, "CLI-TEST"].filter(Boolean)) {
+    assert.equal(child.stdout.includes(value), false, "secret in output");
   }
   return { status: child.status, record: JSON.parse(lines[0]), attempts };
 }
@@ -50,7 +60,6 @@ const cases = {
     DREAM_A2_INSTALL_SESSION_PORT: "6543" }, 1, false, "A2_INSTALL_TARGET"],
   "dry-run no CA": [["dry-run"], { ...approved, DREAM_A2_INSTALL_CA: "" }, 1, false, "A2_INSTALL_CA"],
   "dry-run bad policy": [["dry-run"], { ...approved, DREAM_A2_INSTALL_POLICY_DIGEST: "x" }, 1, false, "A2_INSTALL_SOURCE"],
-  // apply with a wrong approval hash refuses before any connection.
   "apply approval hash": [["apply"], { ...approved, DREAM_A2_INSTALL_APPROVAL_HASH: "f".repeat(64) }, 1, false, "A2_INSTALL_APPROVAL"],
   usage: [["dry-run", "extra"], approved, 1, false, "A2_INSTALL_USAGE"],
 };
@@ -69,5 +78,37 @@ const control = run(["apply"], approved);
 assert.deepEqual([control.status, control.record.ok, control.record.code, control.record.outcome, control.record.submitted, control.attempts],
   [1, false, "A2_INSTALL_CONNECT", "not-applied", false, 1]);
 results["apply control (socket blocked)"] = control;
+
+// DSN password decoding: one parse for plan, dry-run and apply, before any connection.
+const withPassword = raw => ({ ...base, DREAM_A2_INSTALL_URL: base.DREAM_A2_INSTALL_URL.replace(secret, raw) });
+for (const [name, raw] of [["bad percent escape", "Pw%zz9"], ["truncated escape", "Pw%4"], ["invalid UTF-8", "Pw%C3%28"],
+  ["encoded control character", "Pw%0A1"]]) {
+  const env = withPassword(raw);
+  const planned = run(["plan"], env, [raw]);
+  assert.deepEqual([planned.status, planned.record.ok, planned.record.code, planned.attempts], [1, false, "A2_INSTALL_TARGET", 0], name);
+  results[name + " plan"] = planned;
+  for (const mode of ["dry-run", "apply"]) {
+    // Approval values from the valid plan: only the DSN differs, and the DSN alone must stop it.
+    const result = run([mode], { ...env, DREAM_A2_INSTALL_TARGET_HASH: plan.record.targetHash, DREAM_A2_INSTALL_APPROVAL_HASH: plan.record.approvalHash }, [raw]);
+    assert.deepEqual([result.status, result.record.ok, result.record.code, result.record.outcome, result.record.submitted, result.attempts],
+      [1, false, "A2_INSTALL_TARGET", "not-applied", false, 0], name + " " + mode);
+    results[name + " " + mode] = result;
+  }
+}
+// A correctly encoded password (@ / : % and UTF-8) passes plan and dry-run with the same hashes (the password is not hashed);
+// apply reaches the network once with it (blocked here; the PG17 test logs in with such a password for real).
+const decoded = "p@ss/w:ö%rd";
+const encoded = withPassword(encodeURIComponent(decoded));
+const encodedPlan = run(["plan"], encoded, [decoded]);
+assert.deepEqual([encodedPlan.status, encodedPlan.record.targetHash, encodedPlan.record.approvalHash, encodedPlan.attempts],
+  [0, plan.record.targetHash, plan.record.approvalHash, 0]);
+const encodedApproved = { ...encoded, DREAM_A2_INSTALL_TARGET_HASH: plan.record.targetHash, DREAM_A2_INSTALL_APPROVAL_HASH: plan.record.approvalHash };
+const encodedDry = run(["dry-run"], encodedApproved, [decoded]);
+assert.deepEqual([encodedDry.status, encodedDry.record.ok, encodedDry.record.code, encodedDry.attempts], [0, true, "A2_INSTALL_DRY_RUN", 0]);
+const encodedApply = run(["apply"], encodedApproved, [decoded]);
+assert.deepEqual([encodedApply.status, encodedApply.record.code, encodedApply.record.submitted, encodedApply.attempts], [1, "A2_INSTALL_CONNECT", false, 1]);
+Object.assign(results, { "encoded password plan": encodedPlan, "encoded password dry-run": encodedDry, "encoded password apply (socket blocked)": encodedApply });
+rmSync(scratch, { recursive: true, force: true });
+
 console.log(JSON.stringify({ stage: "a2-install-run-cli", results: Object.fromEntries(Object.entries(results)
   .map(([name, r]) => [name, { exit: r.status, ok: r.record.ok, code: r.record.code, submitted: r.record.submitted ?? null, sockets: r.attempts }])) }));

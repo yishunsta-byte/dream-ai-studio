@@ -5,7 +5,7 @@
 // TLS with the cluster's certificate, rewrites the startup user <role>.<ref> -> <role> (as Supavisor does), opens its own
 // verified TLS session to PG17 and pipes bytes, counting the client's simple-query ('Q') messages.
 // Installer: LOGIN INHERIT NOSUPERUSER BYPASSRLS CREATEROLE CREATEDB, Style DNA 0001-0005 already applied.
-// --case=<ok|acl|target-hash|target-port|target-host|ca-missing|ca-wrong|cert-name|approval|drop>
+// --case=<ok|encoded-password|acl|target-hash|target-port|target-host|ca-missing|ca-wrong|cert-name|approval|drop>
 // Run: node --conditions=react-server --import tsx tests/postgres/a2-install-run.pg17.mjs --case=ok (P102_PG_BIN, D-drive TEMP)
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ import tls from "node:tls";
 import { planA2Install, runA2Install } from "../../scripts/postgres/a2-install-run.ts";
 
 const which = (process.argv.find(arg => arg.startsWith("--case=")) ?? "").slice(7);
-const cases = ["ok", "acl", "target-hash", "target-port", "target-host", "ca-missing", "ca-wrong", "cert-name", "approval", "drop"];
+const cases = ["ok", "encoded-password", "acl", "target-hash", "target-port", "target-host", "ca-missing", "ca-wrong", "cert-name", "approval", "drop"];
 assert(cases.includes(which), "--case");
 const pooler = "aws-0-test-region-1.pooler.supabase.com";
 const policy = { id: "style-dna-scene-private-v1", epoch: 1, digest: "f0a14de1d712047dea81f9114ace0378be12846923b80f31718025156ba4f555" };
@@ -147,7 +147,10 @@ globalThis[callback] = async ({ admin, connect, password, dbHost, target, projec
   routed.port = proxy.port;
   const observer = await connect("p102_root", password, dbHost, target);
   try {
-    const approved = { connectionString: `postgresql://p102_migrate.${projectRef}:${password}@${pooler}:5432/${target}`,
+    // encoded-password: a login password with @ / : % and UTF-8, percent-encoded in the DSN and decoded once by the runner.
+    const loginPassword = which === "encoded-password" ? "p@ss/w:ö%rd" + password.slice(0, 8) : password;
+    if (which === "encoded-password") await observer.query(`ALTER ROLE p102_migrate PASSWORD '${loginPassword.replaceAll("'", "''")}'`);
+    const approved = { connectionString: `postgresql://p102_migrate.${projectRef}:${encodeURIComponent(loginPassword)}@${pooler}:5432/${target}`,
       profile: "managed-session-live", projectRef, sessionHost: pooler, sessionPort: "5432", sessionDatabase: target,
       sessionUsername: `p102_migrate.${projectRef}`, sessionRole: "p102_migrate" };
     const reviewed = await planA2Install({ target: approved, ca: cert, policy });
@@ -165,11 +168,11 @@ globalThis[callback] = async ({ admin, connect, password, dbHost, target, projec
     const result = await runA2Install({ ...options, ...variant });
     // The record never carries the connection string, password or CA.
     const printed = JSON.stringify(result);
-    for (const secret of [password, approved.connectionString, cert.slice(30, 90)]) assert.equal(printed.includes(secret), false);
+    for (const secret of [password, loginPassword, encodeURIComponent(loginPassword), approved.connectionString, cert.slice(30, 90)]) assert.equal(printed.includes(secret), false);
     if (which === "drop") await Promise.race([proxy.stats.upstreamClosed, new Promise(resolve => setTimeout(resolve, 60000))]);
     const after = await snapshot(observer);
     const expected = {
-      ok: ["committed", "A2_INSTALL_COMMITTED", true], acl: ["not-applied", "A2_INSTALL_ACL", true],
+      ok: ["committed", "A2_INSTALL_COMMITTED", true], "encoded-password": ["committed", "A2_INSTALL_COMMITTED", true], acl: ["not-applied", "A2_INSTALL_ACL", true],
       "target-hash": ["not-applied", "A2_INSTALL_TARGET", false], "target-port": ["not-applied", "A2_INSTALL_TARGET", false],
       "target-host": ["not-applied", "A2_INSTALL_TARGET", false], "ca-missing": ["not-applied", "A2_INSTALL_CA", false],
       "ca-wrong": ["not-applied", "A2_INSTALL_TLS", false], "cert-name": ["not-applied", "A2_INSTALL_TLS", false],
@@ -180,13 +183,13 @@ globalThis[callback] = async ({ admin, connect, password, dbHost, target, projec
       startupUsers: proxy.stats.users };
     if (["target-hash", "target-port", "target-host", "ca-missing", "approval"].includes(which)) assert.equal(routed.attempts, 0);
     if (["ca-wrong", "cert-name"].includes(which)) assert.deepEqual([routed.attempts, proxy.stats.queries], [1, 0]);
-    if (["ok", "acl", "drop"].includes(which)) {
+    if (["ok", "encoded-password", "acl", "drop"].includes(which)) {
       // Exactly one connection and one simple query: no retry, no follow-up statement.
       assert.deepEqual([routed.attempts, proxy.stats.sessions, proxy.stats.queries], [1, 1, 1]);
       assert.deepEqual(proxy.stats.users, [`p102_migrate.${projectRef}`]);
     }
     let state = null;
-    if (which === "ok" || which === "drop") {
+    if (which === "ok" || which === "encoded-password" || which === "drop") {
       state = (await observer.query(`SELECT (SELECT count(*)::int FROM style_dna_scene.installation) AS a2,
         (SELECT count(*)::int FROM dream_scene_result.installation) AS scene_result,
         (SELECT count(*)::int FROM dream.storage_policies) AS policies,
