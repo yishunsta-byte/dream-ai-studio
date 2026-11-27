@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
 import { readBounded } from "./read-bounded-body";
-import { measureStyleDnaImage, type MeasuredStyleDnaImage } from "./style-dna-provider";
+import { measureStyleDnaImage, styleDnaProviderOriginal, type MeasuredStyleDnaImage, type StyleDnaProviderOriginal } from "./style-dna-provider";
 import { styleDnaGeneratedModels, type StyleDnaGenerationEstimate, type StyleDnaGenerationFailure } from "./style-dna-contract";
 
 // Seedream 5.5 시험 이미지 서버 어댑터(합성 공급자로만 검증, 실제 호출·키 등록은 후속).
@@ -56,7 +56,9 @@ export class SeedreamGenerationError extends Error {
 }
 
 export type SeedreamPng = { sha256: string; width: number; height: number; byteLength: number };
-export type SeedreamGenerated = { png: SeedreamPng; image: MeasuredStyleDnaImage; usage: { generatedImages: number; outputTokens?: number } };
+// source: the PNG as received (P2-02 A1). Optional so injected test generators keep their shape.
+export type SeedreamGenerated = { png: SeedreamPng; image: MeasuredStyleDnaImage; source?: StyleDnaProviderOriginal;
+  usage: { generatedImages: number; outputTokens?: number } };
 export type SeedreamRequest = { apiKey: string; prompt: string; reference?: Buffer };
 
 // 운영 기본값은 style-dna-generation-runtime.ts(생성 키 저장소 지연 연결), 시험은 같은 모양을 주입한다.
@@ -183,7 +185,8 @@ export function createSeedreamAdapter(send: typeof fetch, options: { deadlineMs?
         const parsed = success.parse(JSON.parse(raw.toString("utf8")));
         const { bytes, png } = await decodePng(parsed.data[0].b64_json);
         const image = await measureStyleDnaImage(bytes, "image/png");
-        return { png, image, usage: { generatedImages: parsed.usage.generated_images,
+        const source = await styleDnaProviderOriginal(bytes, "image/png");
+        return { png, image, source, usage: { generatedImages: parsed.usage.generated_images,
           ...(parsed.usage.output_tokens !== undefined && { outputTokens: parsed.usage.output_tokens }) } };
       } catch { throw new SeedreamGenerationError("invalid_model_response", "submitted", response.status); }
     },

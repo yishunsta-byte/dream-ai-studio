@@ -183,6 +183,10 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     expect(await checks()).toEqual(before);
     await admin!.query(migration);
     expect(await checks()).toEqual(after);
+    // P2-02 A1 release order: production continues with A1 0006 on top of 0005; the GPT Image cases below
+    // (201, replay, 5xx/504 re-query) then run with the kept-original table present.
+    await admin!.query(await readFile(new URL("../../lib/db/postgres/style-dna/0006_provider_originals.sql", import.meta.url), "utf8"));
+    expect((await admin!.query("SELECT to_regclass('dream_style_dna.originals') IS NOT NULL AS v")).rows[0].v).toBe(true);
   });
 
   it("목록은 usage 기반 줄을 싣고, 생성은 금액 재확인 없이 201·출처·실제 금액, 같은 요청은 공급자 재호출 없이 200", async () => {

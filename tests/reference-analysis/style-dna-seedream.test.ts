@@ -78,6 +78,9 @@ describe("Seedream 5.5 합성 공급자 요청과 응답", () => {
     expect(result.image.sha256).toBe(sha(result.image.bytes));
     expect(result.image.sha256).not.toBe(result.png.sha256);
     expect(result.usage).toEqual({ generatedImages: 1, outputTokens: 4096 });
+    // P2-02 A1: the provider PNG itself is kept byte for byte beside the WebP preview.
+    expect(result.source?.bytes.equals(png)).toBe(true);
+    expect(result.source?.meta).toEqual({ mime: "image/png", sha256: sha(png), width: 1024, height: 1024, byteLength: png.length });
   });
 
   it("참조가 없으면 image 필드를 보내지 않는다", async () => {

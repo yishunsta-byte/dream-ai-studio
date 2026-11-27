@@ -6,7 +6,8 @@ import { supabasePublicConfig } from "../auth/config";
 import { measureComparisonSpots, summarizeComparisonSpots } from "./style-dna-comparison";
 import { styleDnaGenerationRequestModel, styleDnaTrendLimit, type StyleDnaGenerationRequestModel, type StyleDnaComparison, type StyleDnaComparisonCommand,
   type StyleDnaComparisonTrend, type StyleDnaRecord, type StyleDnaRevision, type StyleDnaSummary,
-  type StyleDnaTestResult } from "./style-dna-contract";
+  type StyleDnaTestResult, type StyleDnaProviderImage } from "./style-dna-contract";
+import type { StyleDnaProviderOriginal } from "./style-dna-provider";
 
 type StoredTrend = Omit<StyleDnaComparisonTrend, "prompt">;
 type StoredComparison = Omit<StyleDnaComparison, "trends"> & { trends: StoredTrend[] };
@@ -18,13 +19,20 @@ type RequestReceipt = { input_hash: string; outcome: Outcome | null; generation_
 const requestModelColumn = "to_jsonb(q)->>'generation_model' AS generation_model";
 type Change = { kind: "analysis"; record: StyleDnaRecord; original: Buffer } |
   { kind: "refine"; recordId: string; baseRevision: number; revision: StyleDnaRevision } |
-  { kind: "test"; recordId: string; test: StyleDnaTestResult; image: Buffer } |
+  { kind: "test"; recordId: string; test: StyleDnaTestResult; image: Buffer; source?: StyleDnaProviderOriginal } |
   { kind: "failure"; outcome: Outcome };
 const fail = (code: string, status: number): Outcome => ({ status, body: { code } });
 const comparisonResult = (comparison: StoredComparison): Outcome => ({ status: 200, body: { comparison } });
 const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const appRole = "dream_style_dna_app";
 export const styleDnaLibraryLimit = 100;
+// P2-02 A1: style-dna/0006 adds dream_style_dna.originals. Before it is installed (or when the login cannot insert) a test is
+// saved exactly as before, without providerImage, so code and SQL can ship in either order and a paid result is never lost.
+async function originalsWritable(client: PoolClient) {
+  const { rows: [row] } = await client.query<{ ok: boolean }>(
+    "SELECT coalesce(has_table_privilege(to_regclass('dream_style_dna.originals'),'INSERT'),false) AS ok");
+  return row?.ok === true;
+}
 
 async function recordFor(client: PoolClient, owner: string, id: string, lock = false) {
   const { rows: [row] } = await client.query<{ document: StoredRecord }>(
@@ -193,12 +201,21 @@ export function createStyleDnaStore(pool: Pick<Pool, "connect">) {
       record.revisions.push(change.revision);
     } else {
       if (record.tests.length >= styleDnaLibraryLimit) return fail("limit_reached", 409);
-      record.updatedAt = change.test.createdAt;
-      record.tests.push(change.test);
-      await client.query("INSERT INTO dream_style_dna.media(owner_id,record_id,id,image) VALUES($1,$2,$3,$4)", [owner, record.id, change.test.id, change.image]);
+      // providerImage is set here only, from the bytes actually stored in this transaction.
+      const kept = change.source && await originalsWritable(client) ? change.source : undefined;
+      const saved: StyleDnaTestResult = { ...change.test, providerImage: kept?.meta };
+      if (!kept) delete saved.providerImage;
+      record.updatedAt = saved.createdAt;
+      record.tests.push(saved);
+      await client.query("INSERT INTO dream_style_dna.media(owner_id,record_id,id,image) VALUES($1,$2,$3,$4)", [owner, record.id, saved.id, change.image]);
+      // The provider bytes go in the same transaction as the preview and the record: a saved test always has both or neither.
+      if (kept) await client.query(`INSERT INTO dream_style_dna.originals(owner_id,record_id,test_id,mime,sha256,width,height,image)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [owner, record.id, saved.id, kept.meta.mime, kept.meta.sha256, kept.meta.width, kept.meta.height, kept.bytes]);
+      await saveRecord(client, owner, record);
+      return { status: 201, body: { test: saved } };
     }
     await saveRecord(client, owner, record);
-    return { status: 201, body: change.kind === "refine" ? { record: responseRecord(record) } : { test: change.test } };
+    return { status: 201, body: { record: responseRecord(record) } };
   }
 
   return {
@@ -225,6 +242,16 @@ export function createStyleDnaStore(pool: Pick<Pool, "connect">) {
       await client.query("DELETE FROM dream_style_dna.media WHERE owner_id=$1 AND record_id=$2", [owner, id]);
       await client.query("DELETE FROM dream_style_dna.records WHERE owner_id=$1 AND id=$2", [owner, id]);
       return true;
+    }),
+    // P2-02 A1 server-side read of a test's provider bytes (no route exposes it). Missing table, record or test: undefined.
+    providerOriginal: (owner: string, record: string, test: string) => transaction<StyleDnaProviderOriginal | undefined>(owner, false, async client => {
+      const { rows: [exists] } = await client.query<{ ok: boolean }>(
+        "SELECT coalesce(has_table_privilege(to_regclass('dream_style_dna.originals'),'SELECT'),false) AS ok");
+      if (!exists?.ok) return undefined;
+      const { rows: [row] } = await client.query<{ mime: StyleDnaProviderImage["mime"]; sha256: string; width: number; height: number; image: Buffer }>(
+        "SELECT mime,sha256,width,height,image FROM dream_style_dna.originals WHERE owner_id=$1 AND record_id=$2 AND test_id=$3", [owner, record, test]);
+      if (!row || hash(row.image) !== row.sha256) return undefined;
+      return { bytes: row.image, meta: { mime: row.mime, sha256: row.sha256, width: row.width, height: row.height, byteLength: row.image.length } };
     }),
     media: (owner: string, record: string, id: string) => transaction<Buffer | undefined>(owner, false, async client => {
       const { rows: [row] } = await client.query<{ image: Buffer }>("SELECT image FROM dream_style_dna.media WHERE owner_id=$1 AND record_id=$2 AND id=$3", [owner, record, id]);
@@ -297,7 +324,7 @@ export function createStyleDnaStore(pool: Pick<Pool, "connect">) {
 
 // 영수증 조회(receipt)는 생성 확정 경계에서만 쓰는 선택 메서드다. 주입 저장소에 없으면 '확인하지 못함'으로 본다.
 type FullStyleDnaStore = ReturnType<typeof createStyleDnaStore>;
-type GenerationRead = "receipt" | "generationStatus";
+type GenerationRead = "receipt" | "generationStatus" | "providerOriginal";
 export type StyleDnaStore = Omit<FullStyleDnaStore, GenerationRead> & Partial<Pick<FullStyleDnaStore, GenerationRead>>;
 let runtimeStore: StyleDnaStore | undefined;
 export function openStyleDnaStore(): StyleDnaStore | null {

@@ -12,12 +12,14 @@ import { analyzeLocalMediaUpload, analyzeLocalMediaUrl } from "./local-media-url
 import { MediaUrlError } from "./media-url-error";
 import { requestGeminiJson } from "./gemini-json";
 import { studioAnalysisResultSchema } from "./studio-analysis-result-dto";
-import { styleDnaImageModels, styleDnaPromptOnlyTargets, type StyleDnaMedia, type StyleDnaPromptTarget, type StyleDnaOptions, type StyleDnaRevision, type StyleDnaTestOptions } from "./style-dna-contract";
+import { styleDnaImageModels, styleDnaPromptOnlyTargets, type StyleDnaMedia, type StyleDnaProviderImage, type StyleDnaPromptTarget, type StyleDnaOptions, type StyleDnaRevision, type StyleDnaTestOptions } from "./style-dna-contract";
 import { parseStyleDnaSections, styleDnaSectionsJson, type StyleDnaAnalysisReport, type StyleDnaReportSections } from "./style-dna-report";
 import { requestStyleDnaEngine, type ExternalStyleDnaSettings, type StyleDnaEngineFailure } from "./style-dna-engine-provider";
 
 export type StyleDnaSource = { kind: "url"; url: string } | { kind: "file"; name: string; bytes: Buffer };
 export type MeasuredStyleDnaImage = { bytes: Buffer } & Omit<StyleDnaMedia, "href">;
+/** The provider's response image exactly as received, with its sniffed format, size and hash (P2-02 A1). */
+export type StyleDnaProviderOriginal = { bytes: Buffer; meta: StyleDnaProviderImage };
 export type StyleDnaAnalysisSettings = GeminiSettings | ExternalStyleDnaSettings;
 const imageLimits = { limitInputPixels: 12_000_000, failOn: "warning" } as const;
 const maxGeneratedBytes = 8 * 1024 * 1024;
@@ -52,6 +54,21 @@ export async function measureStyleDnaImage(input: Buffer, expectedType?: string,
   }
   const palette = [...tally].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([hex, count]) => ({ hex, share: count / total }));
   return { bytes, width: info.width, height: info.height, mime: "image/webp", sha256: createHash("sha256").update(bytes).digest("hex"), palette };
+}
+
+// Largest provider image any Style DNA generator accepts (FLUX.2 16 MiB; Gemini 8 MiB; Seedream 6 MiB). Same bound as the table.
+export const styleDnaProviderOriginalMaxBytes = 16 * 1024 * 1024;
+// Per-axis bound of dream_style_dna.originals (width/height CHECK 1..16384). Checked here, before any save, so an oversized
+// provider answer settles as invalid_model_response on its request id instead of failing inside the store transaction.
+export const styleDnaProviderOriginalMaxSide = 16384;
+
+/** Keeps the provider bytes untouched: the declared type must be the sniffed one, one page, within the table bound. */
+export async function styleDnaProviderOriginal(bytes: Buffer, declared: StyleDnaProviderImage["mime"]): Promise<StyleDnaProviderOriginal> {
+  if (!bytes.length || bytes.length > styleDnaProviderOriginalMaxBytes) throw new Error("Provider image size limit");
+  const { format, width, height, pages } = await sharp(bytes, imageLimits).timeout({ seconds: 7 }).metadata();
+  if (formats[format as keyof typeof formats] !== declared || (pages ?? 1) !== 1 || !width || !height) throw new Error("Invalid provider image");
+  if (width > styleDnaProviderOriginalMaxSide || height > styleDnaProviderOriginalMaxSide) throw new Error("Provider image side limit");
+  return { bytes, meta: { mime: declared, sha256: createHash("sha256").update(bytes).digest("hex"), width, height, byteLength: bytes.length } };
 }
 
 export function styleDnaTestPrompt(input: Pick<StyleDnaTestOptions, "subject" | "customPrompt">,
@@ -190,7 +207,9 @@ export function createStyleDnaProvider(send: typeof fetch = fetch) {
       if ("code" in result) throw new StyleDnaProviderError(result.code);
       return { ...result.generated, styleDna: parseStyleDnaSections(result.generated.styleDna) };
     },
-    async test(input: Pick<StyleDnaTestOptions, "model" | "aspectRatio">, prompt: string, reference: Buffer | undefined, settings: GeminiSettings) {
+    // source is optional in the type so injected test providers keep their shape; this provider always sets it.
+    async test(input: Pick<StyleDnaTestOptions, "model" | "aspectRatio">, prompt: string, reference: Buffer | undefined,
+      settings: GeminiSettings): Promise<MeasuredStyleDnaImage & { source?: StyleDnaProviderOriginal }> {
       const signal = AbortSignal.timeout(38_000);
       const response = await send(`https://generativelanguage.googleapis.com/v1beta/models/${input.model}:generateContent`, {
         method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal,
@@ -212,7 +231,8 @@ export function createStyleDnaProvider(send: typeof fetch = fetch) {
         if (images.length !== 1) throw new Error("Expected one image");
         const bytes = Buffer.from(images[0].data, "base64");
         if (bytes.length > maxGeneratedBytes || bytes.toString("base64") !== images[0].data) throw new Error("Invalid image encoding");
-        return await measureStyleDnaImage(bytes, images[0].mimeType);
+        const measured = await measureStyleDnaImage(bytes, images[0].mimeType);
+        return { ...measured, source: await styleDnaProviderOriginal(bytes, images[0].mimeType) };
       } catch { throw new StyleDnaProviderError("invalid_model_response"); }
     },
   };
