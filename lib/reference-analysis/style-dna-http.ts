@@ -547,7 +547,7 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
               original: prepared.record.original, image: imageDto(result.image, id, testId), basis: prepared.basis,
               generation: { provider: "openai", modelId: gptImageModelId, size: gptImageOutput.size, png: result.png, usage: result.usage,
                 estimate, ...(result.actualCostMicros !== undefined && { actualCostMicros: result.actualCostMicros }), billing: "unconfirmed" } };
-            return { kind: "test", recordId: id, image: result.image.bytes, test };
+            return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
           }, id, gptImageTestModel, true);
       }
       if (paid?.model === fluxTestModel) {
