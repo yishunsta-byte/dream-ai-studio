@@ -26,6 +26,7 @@ import { StudioLibrary, type LibraryNote, type LibraryState } from "./style-dna-
 import { studioContext } from "./admin-studio-return";
 import { LoadedNotice, StudioCompare } from "./style-dna-original/studio-compare";
 import { previewPalette, studioView } from "./style-dna-original/studio-data";
+import { StudioSceneCandidate } from "./style-dna-original/studio-scene-candidate";
 import { StudioShell } from "./style-dna-original/studio-shell";
 import studio from "./style-dna-original/studio.module.css";
 import panel from "./admin-reference-analysis.module.css";
@@ -214,6 +215,8 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   const [attach, setAttach] = useState(true);
   const [ratio, setRatio] = useState("");
   const [shown, setShown] = useState<string | null>(null);
+  // P2-02 B안: 장면 후보 등록 패널을 연 결과(보이는 결과와 같을 때만 패널을 보인다)
+  const [candidateFor, setCandidateFor] = useState<string | null>(null);
   // ③ 원본 3단계: 프롬프트 직접 편집(서버 customPrompt ≤2400)과 바꾼 참조 이미지(multipart customReference, 화면에서만 미리보기 주소).
   const [editing, setEditing] = useState(false);
   const [customPrompt, setCustomPrompt] = useState("");
@@ -333,7 +336,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   function closeRecord() {
     generationReading.current?.abort();
     setRecord(undefined); store.set(null); setPicked(false); setShown(null); setTestRevision(null);
-    setEditing(false); setCustomPrompt(""); setLoadedFrom(null); pickReference(null);
+    setEditing(false); setCustomPrompt(""); setLoadedFrom(null); setCandidateFor(null); pickReference(null);
   }
   /** '새 이미지 분석': 열린 기록을 닫고 빈 분석 폼으로(Master 결정). */
   function fresh() {
@@ -397,7 +400,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
     setRecord(value); store.set(value.id); setPicked(false);
     setTestRevision(value.revisions.at(-1)?.revision ?? 1);
     setShown(value.tests.at(-1)?.id ?? null);
-    setEditing(false); setCustomPrompt(""); setLoadedFrom(null); pickReference(null);
+    setEditing(false); setCustomPrompt(""); setLoadedFrom(null); setCandidateFor(null); pickReference(null);
     void discoverPaidRequest(value.id);
   }
 
@@ -1000,6 +1003,9 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
       busy={busy} running={running === "시험 이미지 생성"} canRun={canStartTest} onSubmit={submitTest} missing={!generation && !!settings && !ready}
       startBlock={generationBlock} startRecovery={startRecovery}
       tests={record.tests} shown={shown} onShow={setShown} modelLabel={styleDnaResultModelLabel}
+      onSceneCandidate={setCandidateFor}
+      sceneCandidate={testId => candidateFor === testId && <StudioSceneCandidate key={`${record.id}:${candidateFor}`} recordId={record.id} testId={candidateFor}
+        n={record.tests.findIndex(item => item.id === candidateFor) + 1} onClose={() => setCandidateFor(null)} />}
       sourceText={item => generationText({ model: item.model as Model, generation: item.generation })}
       recordNote={item => readGeneration(item.generation, item.model) ? " · 실제 청구 미확정" : ""}
       proximity={proximity} when={when}

@@ -73,11 +73,17 @@ function provider() {
 }
 
 function harness(owner: string, record: string, send: typeof fetch, overrides: { store?: StyleDnaStore; inject?: boolean; others?: boolean;
-  version?: number } = {}) {
+  version?: number; keyTransactionLost?: boolean } = {}) {
   const version = overrides.version ?? 4;
   const credentials = {
     metadata: async () => ({ version }), open: async () => ({ version, apiKey: key }),
-    whileCurrent: async <T>(_owner: string, current: number, run: () => Promise<T>) => current === version ? run() : undefined,
+    // keyTransactionLost: the result commits, then the key row transaction fails (the non-atomic boundary in executeGenerator).
+    whileCurrent: async <T>(_owner: string, current: number, run: () => Promise<T>) => {
+      if (current !== version) return undefined;
+      const done = await run();
+      if (overrides.keyTransactionLost) throw new Error("key transaction lost");
+      return done;
+    },
   };
   const never = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected fixed-price submit"); });
   const http = createStyleDnaHttp({
@@ -183,6 +189,10 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     expect(await checks()).toEqual(before);
     await admin!.query(migration);
     expect(await checks()).toEqual(after);
+    // P2-02 A1 release order: production continues with A1 0006 on top of 0005; the GPT Image cases below
+    // (201, replay, 5xx/504 re-query) then run with the kept-original table present.
+    await admin!.query(await readFile(new URL("../../lib/db/postgres/style-dna/0006_provider_originals.sql", import.meta.url), "utf8"));
+    expect((await admin!.query("SELECT to_regclass('dream_style_dna.originals') IS NOT NULL AS v")).rows[0].v).toBe(true);
   });
 
   it("목록은 usage 기반 줄을 싣고, 생성은 금액 재확인 없이 201·출처·실제 금액, 같은 요청은 공급자 재호출 없이 200", async () => {
@@ -210,10 +220,16 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     expect(send.mock.calls[0][0]).toBe(gptImageGenerationEndpoint);
     expect(new Headers(send.mock.calls[0][1]?.headers).get("authorization")).toBe(`Bearer ${key}`);
     expect(JSON.stringify(test)).not.toContain(key);
+    // P2-02 A1: the provider PNG is kept with the test, in the same transaction, byte for byte.
+    expect(test.providerImage).toEqual({ mime: "image/png", sha256: sha(png), width: 1024, height: 1024, byteLength: png.length });
+    const kept = async () => (await admin!.query("SELECT test_id,mime,sha256,width,height,image FROM dream_style_dna.originals WHERE owner_id=$1", [owner])).rows;
+    const [row] = await kept();
+    expect([row.test_id, row.mime, row.sha256, row.width, row.height, Buffer.compare(row.image, png)]).toEqual([test.id, "image/png", sha(png), 1024, 1024, 0]);
     const replay = await api.post(requestId);
     expect(replay.status).toBe(200);
     expect((await replay.json()).test).toEqual(test);
     expect(send).toHaveBeenCalledTimes(1);
+    expect((await kept()).length).toBe(1);
     const { rows } = await admin!.query("SELECT generation_model FROM dream_style_dna.requests WHERE owner_id=$1 AND id=$2", [owner, requestId]);
     expect(rows).toEqual([{ generation_model: "gpt-image-2.6" }]);
     expect((await real.get(owner, record))?.tests).toHaveLength(1);
@@ -288,6 +304,7 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     expect(again.status).toBe(409);
     expect(await again.json()).toEqual({ code: "generation_in_progress", requestId: lostRequest, model: "gpt-image-2.6" });
     expect(lost).toHaveBeenCalledTimes(1);
+    expect((await admin!.query("SELECT count(*)::int AS n FROM dream_style_dna.originals WHERE owner_id=$1", [owner])).rows[0].n).toBe(0);
   });
 
   it("공급자가 처리 뒤 5xx를 돌려주면 예약을 막아 두고 같은 기록의 새 요청도 다시 보내지 않는다", async () => {
@@ -305,6 +322,7 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
       expect(await again.json()).toEqual({ code: "generation_in_progress", requestId, model: "gpt-image-2.6" });
       expect((await api.post(requestId)).status).toBe(202);
       expect(send).toHaveBeenCalledTimes(1);
+      expect((await admin!.query("SELECT count(*)::int AS n FROM dream_style_dna.originals WHERE owner_id=$1", [owner])).rows[0].n).toBe(0);
     }
   });
 
@@ -319,6 +337,33 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
       expect(test.generation).not.toHaveProperty("actualCostMicros");
       expect(test.generation.usage).toEqual({ generatedImages: 1, inputTokens: 100, inputImageTokens: 20, outputTokens: 1000 });
     }
+  });
+
+  it("P2-02 A1: 결과 저장 뒤 키 거래가 실패해도 같은 요청은 원본 1행과 함께 확정되고, 저장 전에 실패하면 원본 0행·미확정", async () => {
+    const kept = async (owner: string) => (await admin!.query("SELECT test_id,sha256,image FROM dream_style_dna.originals WHERE owner_id=$1", [owner])).rows;
+    // Committed, then the key row transaction fails: the receipt answers with the saved test and its kept original.
+    const owner = randomUUID(), record = v7(), requestId = v7(), send = provider();
+    await seed(owner, record);
+    const lostKey = harness(owner, record, send, { keyTransactionLost: true });
+    const settled = await lostKey.post(requestId);
+    expect(settled.status).toBe(201);
+    const { test } = await settled.json();
+    expect(test.providerImage).toMatchObject({ mime: "image/png", sha256: sha(png) });
+    const rows = await kept(owner);
+    expect(rows.map(row => [row.test_id, row.sha256, Buffer.compare(row.image, png)])).toEqual([[test.id, sha(png), 0]]);
+    expect((await harness(owner, record, send).post(requestId)).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await kept(owner)).length).toBe(1);
+    // The store transaction itself fails: nothing is kept, the paid request stays fenced and is never sent again.
+    const owner2 = randomUUID(), record2 = v7(), request2 = v7(), send2 = provider();
+    await seed(owner2, record2);
+    const failing = { ...real, finish: async () => { throw new Error("store down"); } } as StyleDnaStore;
+    const unconfirmed = await harness(owner2, record2, send2, { store: failing }).post(request2);
+    expect(unconfirmed.status).toBe(503);
+    expect(await unconfirmed.json()).toEqual({ code: "result_unconfirmed", model: "gpt-image-2.6" });
+    expect((await kept(owner2)).length).toBe(0);
+    expect((await harness(owner2, record2, send2).post(request2)).status).toBe(202);
+    expect(send2).toHaveBeenCalledTimes(1);
   });
 
   it("롤백은 gpt-image-2.6 기록이 있으면 아무것도 바꾸지 않고 멈춘다", async () => {

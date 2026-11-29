@@ -93,6 +93,9 @@ describe("GPT Image 어댑터(합성 전송만)", () => {
     expect(init).toMatchObject({ method: "POST", redirect: "error", credentials: "omit", cache: "no-store" });
     expect(JSON.parse(String(init?.body))).toEqual({ model: "gpt-image-2.6-sunburst", prompt: "a calm harbor", size: "1024x1024", n: 1, output_format: "png" });
     expect(result.png).toEqual({ sha256: sha(png), width: 1024, height: 1024, byteLength: png.length });
+    // P2-02 A1: the provider PNG is handed on byte for byte (no re-encoding), with the meta decodePng already checked.
+    expect(result.source?.bytes.equals(png)).toBe(true);
+    expect(result.source?.meta).toEqual({ mime: "image/png", sha256: sha(png), width: 1024, height: 1024, byteLength: png.length });
     expect(result.actualCostMicros).toBe(24_970);
     expect(result.usage).toEqual({ generatedImages: 1, inputTokens: 40, inputImageTokens: 10, outputTokens: 823 });
   });

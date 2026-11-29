@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import { readBounded } from "./read-bounded-body";
 import { styleDnaGeneratedModels, type StyleDnaGenerationEstimate, type StyleDnaGenerationFailure } from "./style-dna-contract";
-import { measureStyleDnaImage } from "./style-dna-provider";
+import { measureStyleDnaImage, styleDnaProviderOriginal } from "./style-dna-provider";
 import type { SeedreamCredentials } from "./style-dna-seedream-provider";
 
 export const fluxTestModel = "flux-2-pro";
@@ -169,8 +169,9 @@ export function createFluxAdapter(send: typeof fetch, options: { deadlineMs?: nu
         throw new FluxGenerationError("invalid_model_response", true);
       }
       const image = await measureStyleDnaImage(bytes, "image/png", fluxOutput.width);
+      const source = await styleDnaProviderOriginal(bytes, "image/png");
       signal.throwIfAborted();
-      return { image, png: { sha256: createHash("sha256").update(bytes).digest("hex"), width, height, byteLength: bytes.length },
+      return { image, source, png: { sha256: createHash("sha256").update(bytes).digest("hex"), width, height, byteLength: bytes.length },
         usage: { generatedImages: 1 } };
     } catch (error) {
       if (error instanceof FluxGenerationError) throw error;

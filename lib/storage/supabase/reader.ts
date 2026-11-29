@@ -10,7 +10,7 @@ import { ownedIncomingSource, ownedStorageAsset, type OwnedIncomingSource, type 
 import { StorageReadError } from "./errors";
 import { observeStorageMedia, verifyStorageMedia, type StorageMediaObservation } from "./media";
 
-async function smallBody(response: Response, limit = 65536) {
+export async function smallBody(response: Response, limit = 65536) {
   if (!response.body) throw new StorageReadError("STORAGE_UNAVAILABLE");
   const reader = response.body.getReader(); let size = 0; const chunks: Uint8Array[] = [];
   try {

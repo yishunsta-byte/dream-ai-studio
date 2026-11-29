@@ -511,7 +511,7 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
         const testId = v7();
         const test: StyleDnaTestResult = { id: testId, revision: prior.revision, model: geminiModel, createdAt: stamp(),
           original: record.original, image: imageDto(generated, id, testId), ...(extended && { basis }) };
-        return { kind: "test", recordId: id, image: generated.bytes, test };
+        return { kind: "test", recordId: id, image: generated.bytes, test, ...(generated.source && { source: generated.source }) };
       }
 
       async function generateSeedream(prepared: Extract<Awaited<ReturnType<typeof prepare>>, { kind: "ready" }>, generator: SeedreamGenerator,
@@ -526,7 +526,7 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
           original: record.original, image: imageDto(result.image, id, testId), basis,
           generation: { provider: "byteplus", modelId: seedreamModelId, size: seedreamOutput.size, png: result.png,
             usage: result.usage, estimate, billing: "unconfirmed" } };
-        return { kind: "test", recordId: id, image: result.image.bytes, test };
+        return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
       }
 
       // GPT Image 2.6(usage 기반): 누르기 전 금액이 없어 금액 재확인(409 estimate_changed) 단계가 없다.
@@ -547,7 +547,7 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
               original: prepared.record.original, image: imageDto(result.image, id, testId), basis: prepared.basis,
               generation: { provider: "openai", modelId: gptImageModelId, size: gptImageOutput.size, png: result.png, usage: result.usage,
                 estimate, ...(result.actualCostMicros !== undefined && { actualCostMicros: result.actualCostMicros }), billing: "unconfirmed" } };
-            return { kind: "test", recordId: id, image: result.image.bytes, test };
+            return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
           }, id, gptImageTestModel, true);
       }
       if (paid?.model === fluxTestModel) {
@@ -568,7 +568,7 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
               original: prepared.record.original, image: imageDto(result.image, id, testId), basis: prepared.basis,
               generation: { provider: "bfl", modelId: fluxTestModel, size: fluxOutput.size, png: result.png, usage: result.usage,
                 estimate, billing: "unconfirmed" } };
-            return { kind: "test", recordId: id, image: result.image.bytes, test };
+            return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
           }, id, fluxTestModel, true);
       }
       if (paid?.model === seedreamTestModel) {

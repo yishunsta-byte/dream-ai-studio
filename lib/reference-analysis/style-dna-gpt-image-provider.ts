@@ -6,7 +6,7 @@ import { z } from "zod";
 import { readBounded } from "./read-bounded-body";
 import { styleDnaUsageGeneratedModels, type StyleDnaUsageEstimate, type StyleDnaUsageGeneration } from "./style-dna-contract";
 import { FluxGenerationError } from "./style-dna-flux-provider";
-import { measureStyleDnaImage, type MeasuredStyleDnaImage } from "./style-dna-provider";
+import { measureStyleDnaImage, styleDnaProviderOriginalMaxBytes, type MeasuredStyleDnaImage, type StyleDnaProviderOriginal } from "./style-dna-provider";
 import type { SeedreamCredentials } from "./style-dna-seedream-provider";
 
 // GPT Image 2.6 sunburst 시험 이미지 서버 어댑터(P2-02, 합성 공급자로만 검증, 실제 OpenAI 호출 0).
@@ -30,7 +30,7 @@ export const gptImagePriceTable = "openai-gpt-image-2.6-sunburst-2026-11-27";
 // 토큰당 micros(표준 단가). 캐시 단가·텍스트 출력 단가는 계산에 쓰지 않는다.
 export const gptImageRates = { textInput: 5, imageInput: 8, imageOutput: 30 } as const;
 const deadlineMs = 45_000; // 경로 maxDuration 55초 안
-const maxPngBytes = 16 * 1024 * 1024;
+const maxPngBytes = styleDnaProviderOriginalMaxBytes; // 16 MiB, the dream_style_dna.originals byte bound (kept as received)
 const maxBase64Chars = 4 * Math.ceil(maxPngBytes / 3);
 const maxResponseBytes = maxBase64Chars + 64 * 1024;
 const maxReferenceDataUrl = 20_971_520; // edit images[].image_url maxLength
@@ -108,7 +108,9 @@ async function rejection(response: Response, signal: AbortSignal) {
   return new GptImageGenerationError("provider_rejected", false);
 }
 
-export type GptImageGenerated = GptImageUsage & { png: StyleDnaUsageGeneration["png"]; image: MeasuredStyleDnaImage };
+// source: the PNG as received (P2-02 A1), built from decodePng's own checks. Optional so injected test generators keep their shape.
+export type GptImageGenerated = GptImageUsage & { png: StyleDnaUsageGeneration["png"]; image: MeasuredStyleDnaImage;
+  source?: StyleDnaProviderOriginal };
 
 export function createGptImageAdapter(send: typeof fetch, options: { deadlineMs?: number } = {}) {
   return {
@@ -151,7 +153,11 @@ export function createGptImageAdapter(send: typeof fetch, options: { deadlineMs?
         const parsed = success.parse(JSON.parse(raw.toString("utf8")));
         const { bytes, png } = await decodePng(parsed.data[0].b64_json);
         const image = await measureStyleDnaImage(bytes, "image/png");
-        return { png, image, ...gptImageUsage(parsed.usage) };
+        // Kept bytes reuse decodePng's checks (PNG, one page, 1024x1024, <= 16 MiB, sha256 of these bytes): no second decode,
+        // so keeping the original adds no failure here (a throw in this block would fence a paid result).
+        const source: StyleDnaProviderOriginal = { bytes, meta: { mime: "image/png", sha256: png.sha256, width: png.width,
+          height: png.height, byteLength: png.byteLength } };
+        return { png, image, source, ...gptImageUsage(parsed.usage) };
       } catch { throw new GptImageGenerationError("invalid_model_response", true); }
     },
   };

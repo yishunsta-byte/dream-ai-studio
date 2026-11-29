@@ -32,6 +32,8 @@ type Props = {
   startBlock?: string | null; startRecovery?: ReactNode;
   tests: TestItem[]; shown: string | null; onShow: (id: string) => void; modelLabel: (model: string) => string;
   proximity: number | null; when: (iso: string) => string; compare: ReactNode;
+  /** P2-02 B안 장면 후보 등록: 단추는 패널만 연다(보내지 않음). 패널은 작업실이 넘겨 결과 카드 아래에 놓는다. */
+  onSceneCandidate?: (id: string) => void; sceneCandidate?: (id: string) => ReactNode;
 };
 
 const referenceText = (item: TestItem) => !item.basis ? "" : [item.basis.promptMode === "edited" ? "직접 편집" : "",
@@ -175,9 +177,12 @@ export function StudioTest(p: Props) {
           </div>
           <div className={t.matchActions}>
             <button type="button" className={r.ghost} onClick={openZoom}><Maximize2 size={14} aria-hidden />확대 보기</button>
+            {p.onSceneCandidate && <button type="button" className={r.ghost} onClick={() => p.onSceneCandidate?.(test.id)}
+              title="프로젝트와 장면을 고르는 칸을 열어요. 아직 보내지 않아요."><ImageIcon size={14} aria-hidden />장면 후보로 등록</button>}
             <a className={t.download} href={test.image.href} download={download}><Download size={14} aria-hidden />이미지 다운로드</a>
           </div>
         </section>}
+        {test && p.sceneCandidate?.(test.id)}
 
         {p.tests.length > 0 && <section className={r.card} aria-label="시험 기록">
           <h5>시험 기록 ({p.tests.length})</h5>

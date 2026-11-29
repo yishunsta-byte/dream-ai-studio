@@ -12,6 +12,7 @@ import type { Status } from "@/lib/ui/status";
 // 자동 재전송은 없다(사용자가 '같은 요청으로 다시 확인'을 누를 때만).
 
 export const cloudScenesPath = (id: string) => `/cloud/projects/${id}/scenes`;
+export const supportsManagedProduction = (menuId?: string) => menuId === "shopping-shorts" || menuId === "topic-shorts";
 export const scenesApiPath = (id: string) => `/api/projects/${id}/scenes`;
 export const olderVersionsApiPath = (id: string, sceneId: string, cursor: string) =>
   `/api/projects/${id}/scenes?scene=${encodeURIComponent(sceneId)}&cursor=${encodeURIComponent(cursor)}`;

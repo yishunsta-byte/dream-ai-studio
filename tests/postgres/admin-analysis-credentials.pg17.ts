@@ -864,6 +864,157 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
           usedEngineKey: false },
         rollback: { ledgerBlocked: "STYLE_DNA_GPT_IMAGE_HAS_HISTORY", keysBlocked: "STYLE_DNA_GENERATION_ROLLBACK_OPENAI_KEYS",
           notInstalled: "STYLE_DNA_GENERATION_ROLLBACK_0006_NOT_INSTALLED", afterKeysRemoved: afterRollback6, openaiPutAfterRollback: code(rolledPut6) } });
+
+      // 14) P2-02 A1 공급자 원본 보존(style-dna/0006_provider_originals). 표가 없을 때 저장된 FLUX 시험(위 단계)은 providerImage가 없다.
+      type Kept = { id: string; providerImage?: { mime: string; sha256: string; width: number; height: number; byteLength: number } };
+      const legacyTests = ((await call(`/api/admin/style-dna/${bflRecord}`)).body.record as { tests: Kept[] }).tests;
+      assert.deepEqual(legacyTests.map(test => test.providerImage), [undefined, undefined]);
+      const originalsSql = await sqlFile("style-dna/0006_provider_originals.sql");
+      const originalsRollback = await sqlFile("style-dna/rollback_0006_provider_originals.sql");
+      await assert.rejects(db.query(originalsRollback), /STYLE_DNA_ORIGINALS_TARGET/);
+      await db.query("ROLLBACK").catch(() => undefined);
+      await db.query(originalsSql);
+      await assert.rejects(db.query(originalsSql), /STYLE_DNA_ORIGINALS_TARGET/);
+      await db.query("ROLLBACK").catch(() => undefined);
+      const providerPng = Buffer.from(await fs.readFile(join(root, "seedream.b64"), "utf8"), "base64");
+      const seedreamNow = await byteplusVersion();
+      const reKeyed = await call(genPath, { method: "PUT", body: { provider: "byteplus", expectedVersion: seedreamNow, apiKey: seedreamKeys[0] } });
+      assert.equal(reKeyed.status, 200, reKeyed.text);
+      const keptRecord = "0190b0b0-0000-7000-8000-00000000d006", keptPath = `/api/admin/style-dna/${keptRecord}/test-image`;
+      await db.query("INSERT INTO dream_style_dna.records(owner_id,id,revision,document) VALUES($1,$2,2,$3::jsonb)",
+        [A, keptRecord, JSON.stringify({ ...document, id: keptRecord })]);
+      await db.query("INSERT INTO dream_style_dna.media(owner_id,record_id,id,image) VALUES($1,$2,$2,$3)", [A, keptRecord, originalWebp]);
+      const keptId = randomUUID();
+      const keptCreated = await call(keptPath, { method: "POST", body: seedream(seedreamNow + 1, keptId) });
+      assert.equal(keptCreated.status, 201, keptCreated.text);
+      const keptTest = keptCreated.body.test as Kept & { image: { sha256: string; mime: string } };
+      const expectedMeta = { mime: "image/png", sha256: sha(providerPng), width: 1024, height: 1024, byteLength: providerPng.length };
+      assert.deepEqual(keptTest.providerImage, expectedMeta);
+      assert.equal(keptTest.image.mime, "image/webp");
+      assert.notEqual(keptTest.image.sha256, expectedMeta.sha256);
+      const replayKept = await call(keptPath, { method: "POST", body: seedream(seedreamNow + 1, keptId) });
+      assert.deepEqual([replayKept.status, replayKept.body], [200, keptCreated.body]);
+      const { rows: [keptRow] } = await db.query("SELECT owner_id,mime,sha256,width,height,image FROM dream_style_dna.originals WHERE record_id=$1 AND test_id=$2",
+        [keptRecord, keptTest.id]);
+      assert(Buffer.from(keptRow.image).equals(providerPng), "provider PNG kept byte for byte");
+      assert.deepEqual([keptRow.owner_id, keptRow.mime, keptRow.sha256, keptRow.width, keptRow.height], [A, "image/png", expectedMeta.sha256, 1024, 1024]);
+      const stored = (await db.query("SELECT document FROM dream_style_dna.records WHERE id=$1", [keptRecord])).rows[0].document.tests as Kept[];
+      assert.deepEqual(stored.map(test => test.providerImage), [expectedMeta]);
+      // The response never carries the bytes; the preview route still serves the WebP.
+      assert(!keptCreated.text.includes(providerPng.subarray(0, 64).toString("base64")));
+      // App login: owner-only reads, no update or delete of a kept image, and the table rejects a wrong hash or signature.
+      const asApp = async (owner: string, sql: string, values: unknown[] = []) => {
+        await db.query("BEGIN; SET LOCAL ROLE dream_style_dna_app");
+        await db.query("SELECT set_config('dream_style_dna.owner_id',$1,true)", [owner]);
+        try { return await db.query(sql, values); } finally { await db.query("ROLLBACK"); }
+      };
+      assert.equal((await asApp(B, "SELECT count(*)::int AS n FROM dream_style_dna.originals")).rows[0].n, 0);
+      assert.equal((await asApp(A, "SELECT count(*)::int AS n FROM dream_style_dna.originals")).rows[0].n, 1);
+      await assert.rejects(asApp(A, "UPDATE dream_style_dna.originals SET width=1"), { code: "42501" });
+      await assert.rejects(asApp(A, "DELETE FROM dream_style_dna.originals"), { code: "42501" });
+      const otherTest = legacyTests[0].id;
+      await assert.rejects(asApp(A, `INSERT INTO dream_style_dna.originals(owner_id,record_id,test_id,mime,sha256,width,height,image)
+        VALUES($1,$2,$3,'image/png',$4,1024,1024,$5)`, [A, bflRecord, otherTest, "0".repeat(64), providerPng]), { code: "23514" });
+      await assert.rejects(asApp(A, `INSERT INTO dream_style_dna.originals(owner_id,record_id,test_id,mime,sha256,width,height,image)
+        VALUES($1,$2,$3,'image/jpeg',$4,1024,1024,$5)`, [A, bflRecord, otherTest, expectedMeta.sha256, providerPng]), { code: "23514" });
+      await assert.rejects(asApp(B, `INSERT INTO dream_style_dna.originals(owner_id,record_id,test_id,mime,sha256,width,height,image)
+        VALUES($1,$2,$3,'image/png',$4,1024,1024,$5)`, [A, bflRecord, otherTest, expectedMeta.sha256, providerPng]), { code: "42501" });
+      // Rollback stops while a kept image exists; deleting the record (existing route) removes the bytes with the preview.
+      await assert.rejects(db.query(originalsRollback), /STYLE_DNA_ORIGINALS_HAS_HISTORY/);
+      await db.query("ROLLBACK").catch(() => undefined);
+      const keptDeleted = await call(`/api/admin/style-dna/${keptRecord}`, { method: "DELETE" });
+      assert.equal(keptDeleted.status, 204, keptDeleted.text);
+      assert.equal((await db.query("SELECT count(*)::int AS n FROM dream_style_dna.originals")).rows[0].n, 0);
+      await db.query(originalsRollback);
+      assert.equal((await db.query("SELECT to_regclass('dream_style_dna.originals') AS t")).rows[0].t, null);
+      // Without the table again, a new test is saved as before (no providerImage, no error), then 0005 installs again.
+      const legacyRecord = "0190b0b0-0000-7000-8000-00000000d007";
+      await db.query("INSERT INTO dream_style_dna.records(owner_id,id,revision,document) VALUES($1,$2,2,$3::jsonb)",
+        [A, legacyRecord, JSON.stringify({ ...document, id: legacyRecord })]);
+      await db.query("INSERT INTO dream_style_dna.media(owner_id,record_id,id,image) VALUES($1,$2,$2,$3)", [A, legacyRecord, originalWebp]);
+      const afterRollbackTest = await call(`/api/admin/style-dna/${legacyRecord}/test-image`, { method: "POST", body: seedream(seedreamNow + 1) });
+      assert.equal(afterRollbackTest.status, 201, afterRollbackTest.text);
+      assert.equal((afterRollbackTest.body.test as Kept).providerImage, undefined);
+      await db.query(originalsSql);
+      out("provider-originals", { stage: "http+seed", install: sha(originalsSql.replaceAll("\r\n", "\n")),
+        rollback: sha(originalsRollback.replaceAll("\r\n", "\n")), legacyTestsWithoutOriginal: legacyTests.length,
+        kept: { status: keptCreated.status, replay: replayKept.status, ...expectedMeta, bytesIdentical: true, previewMime: keptTest.image.mime },
+        appLogin: { otherOwnerRows: 0, update: "42501", delete: "42501", wrongDigest: "23514", wrongSignature: "23514", otherOwnerInsert: "42501" },
+        rollbackWithHistory: "STYLE_DNA_ORIGINALS_HAS_HISTORY", recordDeleteCascade: 0, rollbackEmpty: "dropped", saveWithoutTable: "201 no providerImage",
+        reinstall: true });
+
+      // 15) A1 치수 경계(Tester a1-independent): 가로·세로 16,384까지 저장, 16,385는 저장 전에 공급자 오류로 확정되고 같은 번호에서 재생된다.
+      //     원본 표 설치·INSERT 권한 없음·미설치 세 상태에서 같은 정책이고, 공급자 호출 1회·부분 저장 0·다른 새 요청은 진행된다.
+      const stripPng = async (width: number, height: number) =>
+        sharp({ create: { width, height, channels: 3, background: "#204060" } }).png().toBuffer();
+      const geminiFile = join(root, "gemini.b64");
+      const serveGemini = async (png: Buffer) => {
+        await fs.writeFile(geminiFile, png.toString("base64"));
+        await fs.writeFile(control, JSON.stringify({ delayMs: 0, geminiPng: geminiFile }));
+      };
+      const geminiCalls = async () => (await readCalls()).filter(entry => entry.kind === "gemini-image").length;
+      const geminiVersion = ((await call(listPath)).body.settings as { credentialVersion: number }).credentialVersion;
+      const geminiBody = (requestId: string = randomUUID()) => ({ requestId, authorized: true, credentialVersion: geminiVersion,
+        revision: 2, model: "gemini-3.1-flash-lite-image", subject: "a red bicycle" });
+      const rowsOf = async (record: string) => {
+        const tests = (await db.query("SELECT jsonb_array_length(document->'tests') AS n FROM dream_style_dna.records WHERE id=$1", [record])).rows[0].n as number;
+        const previews = (await db.query("SELECT count(*)::int AS n FROM dream_style_dna.media WHERE record_id=$1 AND id<>$1", [record])).rows[0].n as number;
+        const installed = (await db.query("SELECT to_regclass('dream_style_dna.originals') IS NOT NULL AS ok")).rows[0].ok as boolean;
+        const originals = installed ? (await db.query("SELECT count(*)::int AS n FROM dream_style_dna.originals WHERE record_id=$1", [record])).rows[0].n as number : null;
+        return { tests, previews, originals };
+      };
+      const wide = await stripPng(16385, 16), tall = await stripPng(16, 16385), edgeWide = await stripPng(16384, 16), edgeTall = await stripPng(16, 16384);
+      type Side = { state: string; record: string; over: Record<string, string>; replay: Record<string, string>; providerCalls: number;
+        partial: unknown; edge: Record<string, string> };
+      const sides: Side[] = [];
+      let recordSeq = 8;
+      const sideCase = async (state: string) => {
+        const record = `0190b0b0-0000-7000-8000-00000000d${String(recordSeq++).padStart(3, "0")}`, path = `/api/admin/style-dna/${record}/test-image`;
+        await db.query("INSERT INTO dream_style_dna.records(owner_id,id,revision,document) VALUES($1,$2,2,$3::jsonb)", [A, record, JSON.stringify({ ...document, id: record })]);
+        await db.query("INSERT INTO dream_style_dna.media(owner_id,record_id,id,image) VALUES($1,$2,$2,$3)", [A, record, originalWebp]);
+        const over: Record<string, string> = {}, replay: Record<string, string> = {}, edge: Record<string, string> = {};
+        const callsBefore = await geminiCalls();
+        for (const [axis, png] of [["width", wide], ["height", tall]] as const) {
+          await serveGemini(png);
+          const id = randomUUID();
+          const first = await call(path, { method: "POST", body: geminiBody(id) });
+          const again = await call(path, { method: "POST", body: geminiBody(id) });
+          over[axis] = code(first);
+          replay[axis] = code(again);
+          assert.equal(first.status, 502, first.text);
+          assert.deepEqual([again.status, again.body], [first.status, first.body]);
+        }
+        const providerCalls = await geminiCalls() - callsBefore;
+        assert.equal(providerCalls, 2); // 축마다 1회, 같은 번호 재요청은 공급자에 가지 않는다
+        const partial = await rowsOf(record);
+        assert.deepEqual([partial.tests, partial.previews, partial.originals ?? 0], [0, 0, 0]);
+        for (const [axis, png, w, h] of [["width", edgeWide, 16384, 16], ["height", edgeTall, 16, 16384]] as const) {
+          await serveGemini(png);
+          const made = await call(path, { method: "POST", body: geminiBody() });
+          assert.equal(made.status, 201, made.text);
+          const image = (made.body.test as { providerImage?: { width: number; height: number; sha256: string } }).providerImage;
+          edge[axis] = image ? `201 kept ${image.width}x${image.height}` : "201 no providerImage";
+          if (image) assert.deepEqual([image.width, image.height, image.sha256], [w, h, sha(png)]);
+        }
+        sides.push({ state, record, over, replay, providerCalls, partial, edge });
+        return record;
+      };
+      const installedRecord = await sideCase("0006 installed");
+      assert.deepEqual(await rowsOf(installedRecord), { tests: 2, previews: 2, originals: 2 });
+      await db.query("REVOKE INSERT ON dream_style_dna.originals FROM dream_style_dna_app");
+      const revokedRecord = await sideCase("0006 installed, app INSERT revoked");
+      assert.deepEqual(await rowsOf(revokedRecord), { tests: 2, previews: 2, originals: 0 });
+      await db.query("GRANT INSERT ON dream_style_dna.originals TO dream_style_dna_app");
+      // 미설치 상태로 되돌리려면 원본이 없어야 한다: 이 단계 기록만 기존 삭제 경로로 지운다.
+      for (const record of [installedRecord, revokedRecord]) assert.equal((await call(`/api/admin/style-dna/${record}`, { method: "DELETE" })).status, 204);
+      await db.query(originalsRollback);
+      const absentRecord = await sideCase("0006 not installed");
+      assert.deepEqual(await rowsOf(absentRecord), { tests: 2, previews: 2, originals: null });
+      await db.query(originalsSql);
+      await fs.writeFile(control, JSON.stringify({ delayMs: 0 }));
+      assert.deepEqual(sides.map(side => side.edge), [{ width: "201 kept 16384x16", height: "201 kept 16x16384" },
+        { width: "201 no providerImage", height: "201 no providerImage" }, { width: "201 no providerImage", height: "201 no providerImage" }]);
+      out("provider-original-sides", { stage: "http+seed", limit: 16384, sides });
     });
     console.log(JSON.stringify({ result: "PASS", scope: "style-dna-generation-runtime" }));
   } catch (error) {
@@ -937,6 +1088,11 @@ globalThis.fetch=async(input,init)=>{
   }
   if(url.origin==="https://api.openai.com"&&url.pathname.startsWith("/v1/models/")&&request.method==="GET"){
     log({kind:"openai",key:keyOf(request)});return Response.json({id:decodeURIComponent(url.pathname.slice(11))});
+  }
+  if(url.origin==="https://generativelanguage.googleapis.com"&&/^\\/v1beta\\/models\\/[^:/]+:generateContent$/.test(url.pathname)&&request.method==="POST"){
+    const c=JSON.parse(fs.readFileSync(setup.control,"utf8"));log({kind:"gemini-image",key:keyOf(request)});
+    const data=fs.readFileSync(c.geminiPng??setup.png,"utf8");
+    return Response.json({candidates:[{finishReason:"STOP",content:{parts:[{inlineData:{mimeType:"image/png",data}}]}}]});
   }
   if(url.origin==="https://generativelanguage.googleapis.com"&&/^\\/v1beta\\/models\\/[^:]+$/.test(url.pathname)&&request.method==="GET"){
     log({kind:"google",key:keyOf(request)});const model=url.pathname.split("/").pop();return Response.json({name:"models/"+model,supportedGenerationMethods:["generateContent"]});
