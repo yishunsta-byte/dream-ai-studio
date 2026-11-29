@@ -1,14 +1,13 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { AccountMenu } from "@/components/auth/account-menu";
 import { ProtectedContent, SessionBoundary } from "@/components/auth/session-boundary";
-import { BrandLogo } from "@/components/ui/brand-logo";
 import { Card, StatusPill } from "@/components/ui/primitives";
 import { applyFilters, byTab, deployLabels, devDocsPath, requestLabels, requestStates, tabs, taskLabels,
   type Filters, type History, type Tab, type Task, type WorkRequest } from "@/lib/dev-docs/model";
 import { documentSource, type Project } from "@/lib/dev-docs/projects";
 import { withDevDocs } from "@/lib/dev-docs/store";
 import { DevCommand, Field } from "./admin-dev-docs-form";
+import { AdminHeader } from "./admin-header";
 import styles from "./admin-dev-docs.module.css";
 import admin from "./admin.module.css";
 
@@ -290,26 +289,25 @@ export function AdminDevDocs({ email, projects, project, tab, query, sourceError
     } catch { sourceError = true; }
   }
   const title = tabs.find(([value]) => value === tab)?.[1];
-  return <SessionBoundary account={email}><div className={admin.console}>
-    <header className={admin.header}>
-      <Link className={admin.brand} href="/admin" prefetch={false}><BrandLogo markSize={30} /><span className={admin.brandScope}>운영 관리자</span></Link>
-      <AccountMenu email={email} />
-    </header>
+  return <SessionBoundary account={email}><div className={admin.console}><div className={admin.workspace} data-admin-workspace>
+    <AdminHeader email={email} devDocs />
     <main id="main-content" className="content"><ProtectedContent><div className={styles.page}>
-      <header><Link href="/admin" prefetch={false}>관리자 메뉴로 돌아가기</Link><h1>개발 문서 관리</h1></header>
+      <h1>개발 문서 관리</h1>
       {projects.length > 1 && <form className={styles.row} action={`${devDocsPath}/${tab}`}>
         <Field name="project" label="프로젝트" value={project?.id} options={projects.map(p => ({ value: p.id, label: p.name }))} />
         <div className={styles.actions}><button>프로젝트 열기</button></div>
       </form>}
-      <div className={styles.shell}>
-        <nav aria-label="개발 문서 관리" className={styles.sidebar}>
+      <div className={styles.stack}>
+        <nav aria-label="개발 문서 관리" className={styles.tabs}>
           {tabs.map(([value, name]) => <Link key={value} href={project ? path(value, project.id) : `${devDocsPath}/${value}`}
             aria-current={value === tab ? "page" : undefined} prefetch={false}>{name}</Link>)}
         </nav>
         <section className={styles.stack} aria-label={title}>
           {!project && <Card className={styles.panel}>{sourceError
             ? <p role="alert">프로젝트 등록 원본을 불러올 수 없습니다.</p>
-            : <><h2>등록된 프로젝트가 없습니다</h2><p>운영 호스트에서 <code>docs/dev-management/project.example.json</code>을 참고해 Controller 폴더의 <code>dev-docs-projects.json</code>에 프로젝트와 관리자 계정 ID를 등록해 주세요.</p></>}</Card>}
+            : process.env.VERCEL && !process.env.DREAM_HARNESS_CONTROL_ROOT
+              ? <><h2>운영 데이터가 연결되지 않았습니다</h2><p>작업과 지침을 표시하려면 운영 앱에서 Controller의 프로젝트 등록과 작업 저장소를 읽을 수 있어야 합니다.</p></>
+              : <><h2>등록된 프로젝트가 없습니다</h2><p>운영 호스트에서 <code>docs/dev-management/project.example.json</code>을 참고해 Controller 폴더의 <code>dev-docs-projects.json</code>에 프로젝트와 관리자 계정 ID를 등록해 주세요.</p></>}</Card>}
           {project && <><h2>{title} · {project.name}</h2>
             {sourceError && <Card className={styles.panel}><p role="alert">작업 상태 원본을 가져오지 못했습니다. Controller와 저장 경로를 확인해 주세요.</p></Card>}
             {tab === "guidelines" && <Guidelines project={project} query={query} requests={data?.requests} />}
@@ -332,5 +330,5 @@ export function AdminDevDocs({ email, projects, project, tab, query, sourceError
         </section>
       </div>
     </div></ProtectedContent></main>
-  </div></SessionBoundary>;
+  </div></div></SessionBoundary>;
 }

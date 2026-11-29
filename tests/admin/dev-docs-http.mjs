@@ -122,7 +122,11 @@ try {
     ["approval", "개발승인 대기중"], ["planned", "개발 예정"], ["requests", "관리자 실행요청"], ["guidelines", "지침 관리"]]) {
     const page = await get(base + "/" + tab + "?project=dream");
     assert.ok(page.text.includes(label));
-    assert.ok(page.text.includes(`aria-current="page" href="/admin/dev-docs/${tab}?project=dream"`), `Active sidebar entry for ${tab}`);
+    const header = page.text.indexOf('href="/admin#admin-image-analysis"');
+    const tabs = page.text.indexOf('aria-label="개발 문서 관리"');
+    const content = page.text.indexOf(`aria-label="${label}"`);
+    assert.ok(header > 0 && header < tabs && tabs < content, `Admin header, tab row and content order for ${tab}`);
+    assert.ok(page.text.includes(`aria-current="page" href="/admin/dev-docs/${tab}?project=dream"`), `Active tab for ${tab}`);
   }
   for (const [cookie, status] of [[undefined, 401], [cookies.ordinary, 403], [cookies.outsider, 404]]) {
     for (const path of [api, api + "/document/guide", api + "/request/HUMAN-EXISTING", api + "/task/LEGACY-01"]) {
@@ -206,7 +210,7 @@ try {
   assert.ok(missing.includes("지침 원본을 읽을 수 없습니다."));
   const empty = (await get(base + "/completed?project=dream&q=not-found")).text;
   assert.ok(empty.includes("조건에 맞는 작업이 없습니다."));
-  console.log("PASS: 7 direct tab routes, sidebar, authentication, project boundaries, request + task lifecycle, concurrent writes, CLI proof, conflicts, document rendering");
+  console.log("PASS: 7 direct tab routes, top menu and content order, authentication, project boundaries, request + task lifecycle, concurrent writes, CLI proof, conflicts, document rendering");
   if (process.argv.includes("--browser")) {
     const descriptor = join(root, "browser.json");
     await writeFile(descriptor, JSON.stringify({ origin, cookie: cookies.owner }));

@@ -4,16 +4,20 @@
   display: grid;
   gap: 1rem;
 }
-.shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1rem; }
-.sidebar, .stack, .form { display: grid; gap: .8rem; align-content: start; }
-.sidebar a, .actions a, .count, .actions button {
+.page h1 { margin: 0; }
+.stack, .form { display: grid; gap: .8rem; align-content: start; min-width: 0; }
+.stack > h2 { margin: 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
+.tabs a, .actions a, .count, .actions button {
   padding: .55rem .75rem;
   border: 1px solid var(--line, #555969);
   border-radius: .5rem;
   text-decoration: none;
   color: inherit;
 }
-.sidebar a[aria-current="page"] { outline: 2px solid var(--accent, #a895e9); }
+.tabs a { display: flex; align-items: center; min-height: 44px; font-weight: var(--weight-semibold); }
+.tabs a:hover { background: var(--bg-sunken); }
+.tabs a[aria-current="page"] { background: #173a36; color: #a8f3e4; border-color: #78e8d2; }
 .panel { padding: 1rem; min-width: 0; }
 .panel > :first-child { margin-top: 0; }
 .panel > :last-child { margin-bottom: 0; }
@@ -39,7 +43,3 @@
 .description { display: grid; grid-template-columns: minmax(86px, max-content) 1fr; row-gap: .45rem; column-gap: .8rem; }
 .description dt { font-weight: 600; }
 .description dd { margin: 0; min-width: 0; }
-@media (max-width: 760px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}

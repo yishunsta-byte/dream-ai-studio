@@ -1,14 +1,12 @@
 import Link from "next/link";
-import { AccountMenu } from "@/components/auth/account-menu";
 import { ProtectedContent } from "@/components/auth/session-boundary";
-import { BrandLogo } from "@/components/ui/brand-logo";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/Icon";
 import { Card, StatusPill } from "@/components/ui/primitives";
 import { AdminApiIntegrations } from "./admin-analysis-tools";
 import { AdminProjectsSection, type AdminProjects } from "./admin-projects";
 import { AdminManual } from "./admin-manual";
-import { AdminNavigation } from "./admin-navigation";
+import { AdminHeader } from "./admin-header";
 import { apiPlatformLabel, homeSectionId, imageShareSection, styleDnaPath } from "./admin-paths";
 import { AdminPremierePrograms, ShortsAccount } from "./admin-premiere-programs";
 import { AdminRenderQueue } from "./admin-render-queue";
@@ -26,14 +24,7 @@ const unavailable = [
 /** home: 관리자 홈 2안(운영 현황) 내용. review처럼 페이지가 같은 인증 뒤 읽은 첫 목록으로 만들어 넘긴다. */
 export function AdminHub({ email, projects, review, home }: { email: string; projects: AdminProjects; review: ReactNode; home: ReactNode }) {
   return <div className={styles.workspace} data-admin-workspace>
-    <header className={styles.hubHeader}>
-      <Link className={styles.brand} href="/admin"><BrandLogo markSize={30} /></Link>
-      <AdminNavigation />
-      <div className={styles.headerAccount}>
-        <span className={styles.accountScope}>운영 관리자</span>
-        <AccountMenu email={email} showEmailOnMobile />
-      </div>
-    </header>
+    <AdminHeader email={email} />
     <main id="main-content" className="content">
       <h1 className="sr-only">관리 화면</h1>
       <ProtectedContent>
