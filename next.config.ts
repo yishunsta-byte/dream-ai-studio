@@ -12,31 +12,44 @@ const analysisMedia=["./node_modules/.dream-reference-media/**/*"];
 const audioCompletionRoute = process.env.TURBOPACK
   ? "/api/admin/audio-uploads/\\[id\\]/route"
   : "/api/admin/audio-uploads/\\[id\\]!(/**)";
-// Vercel initializes Next's Node environment before it loads this function.
-// Keep the initialization module and its dependencies in this route's trace.
-const nextNodeEnvironment = [
-  "./node_modules/@swc/helpers/{package.json,_/_interop_require_default/package.json,cjs/_interop_require_default.cjs,esm/_interop_require_default.js}",
-  "./node_modules/next/package.json",
-  "./node_modules/next/dist/client/components/{hooks-server-context,static-generation-bailout}.js",
+// Style DNA has a dedicated Vercel function for its longer analysis timeout.
+// Include the modules loaded by the launcher and the external App Route runtime.
+// Trace these entry points again when upgrading Next.js.
+const styleDnaRuntime = [
+  "./node_modules/@swc/helpers/_/_interop_require_default/package.json",
+  "./node_modules/@swc/helpers/cjs/_interop_require_default.cjs",
+  "./node_modules/@swc/helpers/esm/_interop_require_default.js",
+  "./node_modules/@swc/helpers/package.json",
+  "./node_modules/next/dist/build/adapter/setup-node-env.external.js",
+  "./node_modules/next/dist/client/components/{hooks-server-context.js,static-generation-bailout.js}",
   "./node_modules/next/dist/client/lib/console.js",
-  "./node_modules/next/dist/compiled/{source-map,stacktrace-parser,ws}/*.{js,json}",
-  "./node_modules/next/dist/lib/{is-error,picocolors,scheduler}.js",
-  "./node_modules/next/dist/server/app-render/{async-local-storage,*-async-storage-instance,*-async-storage.external,dynamic-rendering,staged-rendering,sync-io-messages}.js",
+  "./node_modules/next/dist/compiled/@opentelemetry/api/{index.js,package.json}",
+  "./node_modules/next/dist/compiled/fast-jwt/{index.js,package.json}",
+  "./node_modules/next/dist/compiled/hash.js/sha256/{256.js,package.json}",
+  "./node_modules/next/dist/compiled/next-server/{app-route-turbo.runtime.prod.js,app-route.runtime.prod.js}",
+  "./node_modules/next/dist/compiled/source-map/{package.json,source-map.js}",
+  "./node_modules/next/dist/compiled/stacktrace-parser/{package.json,stack-trace-parser.cjs.js}",
+  "./node_modules/next/dist/compiled/ws/{index.js,package.json}",
+  "./node_modules/next/dist/lib/{client-and-server-references.js,constants.js,interop-default.js,is-error.js,picocolors.js,scheduler.js}",
+  "./node_modules/next/dist/server/app-render/{action-async-storage-instance.js,action-async-storage.external.js,after-task-async-storage-instance.js,after-task-async-storage.external.js,async-local-storage.js,cache-signal.js,console-async-storage-instance.js,console-async-storage.external.js,dynamic-access-async-storage-instance.js,dynamic-access-async-storage.external.js,dynamic-rendering.js,staged-rendering.js,sync-io-messages.js,work-async-storage-instance.js,work-async-storage.external.js,work-unit-async-storage-instance.js,work-unit-async-storage.external.js}",
+  "./node_modules/next/dist/server/app-render/module-loading/{track-module-loading.external.js,track-module-loading.instance.js}",
   "./node_modules/next/dist/server/app-render/segment-config/ensure-static.js",
   "./node_modules/next/dist/server/dev/browser-logs/file-logger.js",
-  "./node_modules/next/dist/server/lib/{app-dir-module,lru-cache,parse-stack,source-maps}.js",
-  "./node_modules/next/dist/server/{dynamic-rendering-utils,node-environment,node-environment-baseline,patch-error-inspect,runtime-reacts.external}.js",
-  "./node_modules/next/dist/server/node-environment-extensions/*.js",
-  "./node_modules/next/dist/shared/lib/{invariant-error,is-plain-object,promise-with-resolvers,segment}.js",
-  "./node_modules/next/dist/shared/lib/router/utils/parse-loader-tree.js",
+  "./node_modules/next/dist/server/{dynamic-rendering-utils.js,load-manifest.external.js,node-environment-baseline.js,node-environment.js,node-polyfill-crypto.js,patch-error-inspect.js,require-hook.js,route-kind.js,runtime-reacts.external.js}",
+  "./node_modules/next/dist/server/lib/{app-dir-module.js,lru-cache.js,parse-stack.js,route-cache-key.js,source-maps.js}",
+  "./node_modules/next/dist/server/lib/incremental-cache/{memory-cache.external.js,shared-cache-controls.external.js,tags-manifest.external.js}",
+  "./node_modules/next/dist/server/lib/router-utils/{instrumentation-globals.external.js,instrumentation-node-extensions.js}",
+  "./node_modules/next/dist/server/lib/trace/{constants.js,tracer.js}",
+  "./node_modules/next/dist/server/node-environment-extensions/{console-dim.external.js,console-exit.js,console-file.js,date.js,error-inspect.js,fast-set-immediate.external.js,io-utils.js,node-crypto.js,random.js,unhandled-rejection.external.js,web-crypto.js}",
+  "./node_modules/next/dist/server/normalizers/built/app/app-pathname-normalizer.js",
+  "./node_modules/next/dist/server/normalizers/{normalizers.js,underscore-normalizer.js,wrap-normalizer-fn.js}",
+  "./node_modules/next/dist/server/response-cache/types.js",
+  "./node_modules/next/dist/shared/lib/{deep-freeze.js,invariant-error.js,is-plain-object.js,is-thenable.js,promise-with-resolvers.js,segment.js,server-reference-info.js,utils.js}",
+  "./node_modules/next/dist/shared/lib/i18n/normalize-locale-path.js",
+  "./node_modules/next/dist/shared/lib/page-path/{ensure-leading-slash.js,normalize-page-path.js}",
+  "./node_modules/next/dist/shared/lib/router/utils/{app-paths.js,index.js,interception-routes.js,is-dynamic.js,parse-loader-tree.js,sorted-routes.js}",
+  "./node_modules/next/package.json",
 ];
-const routeIncludes = {
-  "/api/admin/reference-analysis": analysisMedia,
-  "/api/admin/audio-analysis": analysisMedia,
-  [audioCompletionRoute]: analysisMedia,
-  "/api/admin/style-dna": nextNodeEnvironment,
-  "/api/admin/style-dna/route": nextNodeEnvironment,
-};
 // The approved Markdown root is resolved at runtime. Turbopack also traces the
 // repository's render sources for that filesystem read. Keep them out of these functions.
 const devDocsTraceExcludes = ["./render/**/*"];
@@ -52,7 +65,13 @@ async rewrites() {
   ], afterFiles: [], fallback: [] };
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
-outputFileTracingIncludes:routeIncludes,outputFileTracingExcludes:{
+outputFileTracingIncludes:{
+  "/api/admin/reference-analysis": analysisMedia,
+  "/api/admin/audio-analysis": analysisMedia,
+  [audioCompletionRoute]: analysisMedia,
+  "/api/admin/style-dna": styleDnaRuntime,
+  "/api/admin/style-dna/route": styleDnaRuntime,
+},outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,
   "/*":["./data/**/*","./storage/**/*","./backups/**/*","./tmp/**/*","./.tools/**/*","./.env*",...(runtimePrefix?[...["data","storage","backups","tmp",".tools"].map(name=>`${runtimePrefix}/${name}/**/*`),`${runtimePrefix}/.env*`]:[])],
