@@ -126,7 +126,6 @@ const referenceRoutes = ["admin/reference-analysis", "admin/reference-publicatio
   // P1-07 운영 이식: 오디오 분석·보호 업로드 경로.
   "admin/audio-analysis", "admin/audio-uploads", "admin/audio-uploads/[id]", "admin/audio-uploads/[id]/chunks"];
 const guardedRoutes = [
-  "admin/dev-docs/[project]/[[...resource]]",
   "admin/analysis-credentials", "admin/analysis-credentials/test", "admin/publications", "admin/render-queue", ...referenceRoutes,
   "admin/shorts-search", "admin/youtube-credentials",
   "admin/shorts-metadata-analysis", "admin/shorts-ideas", "admin/shorts-script", "admin/shorts-scene-prompt", "admin/shorts-bgm-prompt",

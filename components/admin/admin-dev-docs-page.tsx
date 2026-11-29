@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AdminDevDocs, type DevDocsQuery } from "@/components/admin/admin-dev-docs";
 import { adminLoginPath } from "@/lib/auth/config";
@@ -6,20 +5,12 @@ import { getRenderAuth } from "@/lib/auth/render";
 import { devDocsPath, tabs } from "@/lib/dev-docs/model";
 import { accessibleProjects } from "@/lib/dev-docs/projects";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-export const metadata: Metadata = { title: "개발 문서 관리 · Dream AI Studio", robots: { index: false, follow: false } };
-
-export default async function DevDocsPage({ params, searchParams }: {
-  params: Promise<{ tab?: string[] }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+export async function renderAdminDevDocs(raw: Record<string, string | string[] | undefined>, requestedTab: string) {
   const auth = await getRenderAuth();
-  const segments = (await params).tab ?? [];
-  const tab = tabs.find(([value]) => value === (segments[0] ?? "overview"))?.[0];
-  if (!tab || segments.length > 1) notFound();
-  const raw = await searchParams;
-  const query = Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] => typeof entry[1] === "string")) as DevDocsQuery;
+  const tab = tabs.find(([value]) => value === requestedTab)?.[0];
+  if (!tab) notFound();
+  const query = Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, string] =>
+    typeof entry[1] === "string" && entry[0] !== "devDocsTab")) as DevDocsQuery;
   if (auth.kind !== "verified") {
     const next = `${devDocsPath}/${tab}${Object.keys(query).length ? "?" + new URLSearchParams(query) : ""}`;
     redirect(auth.kind === "denied" && auth.status === 403

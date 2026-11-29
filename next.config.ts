@@ -22,12 +22,19 @@ const analysisRoutes = {
 const devDocsTraceExcludes = ["./render/**/*"];
 const config:NextConfig={reactStrictMode:true,poweredByHeader:false,
 async rewrites() {
-  return { beforeFiles: [{ source: "/media/public/:slug/:generation/play.:ext(mp4|webm|mp3|m4a)", destination: "/api/publication-playback" }], afterFiles: [], fallback: [] };
+  return { beforeFiles: [
+    { source: "/media/public/:slug/:generation/play.:ext(mp4|webm|mp3|m4a)", destination: "/api/publication-playback" },
+    { source: "/admin/dev-docs", destination: "/admin?devDocsTab=overview" },
+    { source: "/admin/dev-docs/:devDocsTab", destination: "/admin?devDocsTab=:devDocsTab" },
+    { source: "/api/admin/dev-docs/:devDocsProject", destination: "/api/admin/render-queue?devDocsProject=:devDocsProject" },
+    { source: "/api/admin/dev-docs/:devDocsProject/:devDocsResource/:devDocsId",
+      destination: "/api/admin/render-queue?devDocsProject=:devDocsProject&devDocsResource=:devDocsResource&devDocsId=:devDocsId" },
+  ], afterFiles: [], fallback: [] };
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
 outputFileTracingIncludes:analysisRoutes,outputFileTracingExcludes:{
-  "/admin/dev-docs/**": devDocsTraceExcludes,
-  "/api/admin/dev-docs/**": devDocsTraceExcludes,
+  "/admin": devDocsTraceExcludes,
+  "/api/admin/render-queue": devDocsTraceExcludes,
   "/*":["./data/**/*","./storage/**/*","./backups/**/*","./tmp/**/*","./.tools/**/*","./.env*",...(runtimePrefix?[...["data","storage","backups","tmp",".tools"].map(name=>`${runtimePrefix}/${name}/**/*`),`${runtimePrefix}/.env*`]:[])],
 }};
 export default config;

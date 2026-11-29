@@ -13,11 +13,16 @@ const project = z.object({ id, name: z.string().min(1), admins: z.array(z.uuid()
   documents: z.array(document) });
 export type Project = z.infer<typeof project>;
 export type DocumentEntry = z.infer<typeof document>;
-export const controlDirectory = () => resolve(process.env.DREAM_HARNESS_CONTROL_ROOT || join(process.cwd(), "tmp", "master-harness"));
+export function controlDirectory() {
+  const configured = process.env.DREAM_HARNESS_CONTROL_ROOT;
+  return configured ? resolve(configured) : join(process.cwd(), "tmp", "master-harness");
+}
 
 export function loadProjects(directory = controlDirectory()): Project[] {
   let raw;
-  try { raw = readFileSync(join(directory, "dev-docs-projects.json"), "utf8"); }
+  // The Controller registry and mounted documentation live on the runtime host.
+  const registry = join(directory, "dev-docs-projects.json");
+  try { raw = readFileSync(/* turbopackIgnore: true */ registry, "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
   const projects = z.array(project).parse(JSON.parse(raw.replace(/^\uFEFF/, "")));
   if (new Set(projects.map(p => p.id)).size !== projects.length || projects.filter(p => p.controller).length > 1) throw Error("Duplicate project or Controller binding");
@@ -50,13 +55,15 @@ export function documentSource(project: Project, docId: string) {
     throw new DevDocsError(503, "지침 원본 경로를 확인해 주세요.");
   }
   try {
-    const root = realpathSync(project.root);
-    const file = realpathSync(join(root, path));
+    const configuredRoot = project.root;
+    const root = realpathSync(/* turbopackIgnore: true */ configuredRoot);
+    const candidate = join(root, path);
+    const file = realpathSync(/* turbopackIgnore: true */ candidate);
     const within = relative(root, file);
     if (!within || isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`)) throw Error("Document outside repository");
-    const stat = statSync(file);
+    const stat = statSync(/* turbopackIgnore: true */ file);
     if (!stat.isFile() || stat.size > 5 * 1024 * 1024) throw Error("Invalid document file");
-    const content = cleanMarkdown(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file)));
+    const content = cleanMarkdown(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(/* turbopackIgnore: true */ file)));
     return { entry, content, version: markdownVersion(content), updated: stat.mtime.toISOString() };
   } catch {
     throw new DevDocsError(503, "지침 원본을 읽을 수 없습니다. 저장소 연결과 색인을 확인해 주세요.");

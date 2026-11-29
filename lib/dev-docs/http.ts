@@ -5,25 +5,39 @@ import { accessibleProjects, documentSource, webActor } from "@/lib/dev-docs/pro
 import { withDevDocs } from "@/lib/dev-docs/store";
 import { readLimitedText, rejectForeignWrite } from "@/lib/public-showcase/admin-publication-http";
 
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
 const reply = (data: unknown, status = 200) => Response.json(data, { status, headers });
 const failure = (error: unknown) => error instanceof DevDocsError
   ? reply({ error: error.message }, error.status) : reply({ error: "개발 문서 관리 원본을 불러올 수 없습니다." }, 503);
-type Context = { params: Promise<{ project: string; resource?: string[] }> };
+type Context = { project: string; resource: string[] };
+
+export function devDocsContext(request: Request): Context | null {
+  const { pathname, searchParams: query } = new URL(request.url);
+  const prefix = "/api/admin/dev-docs/";
+  if (pathname.startsWith(prefix)) {
+    const [project = "", ...resource] = pathname.slice(prefix.length).split("/").map(value => {
+      try { return decodeURIComponent(value); } catch { return ""; }
+    });
+    return { project, resource };
+  }
+  const project = query.get("devDocsProject");
+  if (!project) return null;
+  const kind = query.get("devDocsResource");
+  const item = query.get("devDocsId");
+  return { project, resource: kind === null && item === null ? [] : [kind ?? "", item ?? ""] };
+}
 
 async function authorize(context: Context) {
   const auth = await resolveServerAuth();
   if (auth.kind === "denied") return authDeniedResponse(auth);
   if (auth.kind !== "verified") return reply({ error: "관리자 로그인이 필요합니다." }, 401);
-  const { project: key, resource = [] } = await context.params;
+  const { project: key, resource } = context;
   const project = accessibleProjects(auth.userId).find(item => item.id === key);
   if (!project) return reply({ error: "프로젝트를 찾을 수 없습니다." }, 404);
   return { project, resource, actor: webActor(auth.userId, auth.email) };
 }
 
-export async function GET(_request: Request, context: Context) {
+export async function getDevDocs(context: Context) {
   try {
     const access = await authorize(context);
     if (access instanceof Response) return access;
@@ -42,7 +56,7 @@ export async function GET(_request: Request, context: Context) {
   } catch (error) { return failure(error); }
 }
 
-export async function POST(request: Request, context: Context) {
+export async function postDevDocs(request: Request, context: Context) {
   try {
     const access = await authorize(context);
     if (access instanceof Response) return access;
