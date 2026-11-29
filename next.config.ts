@@ -12,19 +12,30 @@ const analysisMedia=["./node_modules/.dream-reference-media/**/*"];
 const audioCompletionRoute = process.env.TURBOPACK
   ? "/api/admin/audio-uploads/\\[id\\]/route"
   : "/api/admin/audio-uploads/\\[id\\]!(/**)";
-// The Vercel launcher loads Next's error inspector before this route starts.
-const nextErrorInspectorRuntime = [
-  "./node_modules/next/dist/server/app-render/work-unit-async-storage.external.js",
-  "./node_modules/next/dist/server/app-render/work-unit-async-storage-instance.js",
-  "./node_modules/next/dist/server/app-render/async-local-storage.js",
-  "./node_modules/next/dist/shared/lib/invariant-error.js",
+// Vercel initializes Next's Node environment before it loads this function.
+// Keep the initialization module and its dependencies in this route's trace.
+const nextNodeEnvironment = [
+  "./node_modules/@swc/helpers/{package.json,_/_interop_require_default/package.json,cjs/_interop_require_default.cjs,esm/_interop_require_default.js}",
+  "./node_modules/next/package.json",
+  "./node_modules/next/dist/client/components/{hooks-server-context,static-generation-bailout}.js",
+  "./node_modules/next/dist/client/lib/console.js",
+  "./node_modules/next/dist/compiled/{source-map,stacktrace-parser,ws}/*.{js,json}",
+  "./node_modules/next/dist/lib/{is-error,picocolors,scheduler}.js",
+  "./node_modules/next/dist/server/app-render/{async-local-storage,*-async-storage-instance,*-async-storage.external,dynamic-rendering,staged-rendering,sync-io-messages}.js",
+  "./node_modules/next/dist/server/app-render/segment-config/ensure-static.js",
+  "./node_modules/next/dist/server/dev/browser-logs/file-logger.js",
+  "./node_modules/next/dist/server/lib/{app-dir-module,lru-cache,parse-stack,source-maps}.js",
+  "./node_modules/next/dist/server/{dynamic-rendering-utils,node-environment,node-environment-baseline,patch-error-inspect,runtime-reacts.external}.js",
+  "./node_modules/next/dist/server/node-environment-extensions/*.js",
+  "./node_modules/next/dist/shared/lib/{invariant-error,is-plain-object,promise-with-resolvers,segment}.js",
+  "./node_modules/next/dist/shared/lib/router/utils/parse-loader-tree.js",
 ];
 const routeIncludes = {
   "/api/admin/reference-analysis": analysisMedia,
   "/api/admin/audio-analysis": analysisMedia,
   [audioCompletionRoute]: analysisMedia,
-  "/api/admin/style-dna": nextErrorInspectorRuntime,
-  "/api/admin/style-dna/route": nextErrorInspectorRuntime,
+  "/api/admin/style-dna": nextNodeEnvironment,
+  "/api/admin/style-dna/route": nextNodeEnvironment,
 };
 // The approved Markdown root is resolved at runtime. Turbopack also traces the
 // repository's render sources for that filesystem read. Keep them out of these functions.
