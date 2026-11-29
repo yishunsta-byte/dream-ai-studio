@@ -1,0 +1,36 @@
+[
+  {
+    "id": "dream-ai-studio",
+    "name": "Dream AI Studio",
+    "root": "D:/starwork/dream-ai-studio",
+    "controller": true,
+    "admins": ["00000000-0000-4000-8000-000000000000"],
+    "roles": [
+      { "id": "admin", "label": "관리자" },
+      { "id": "master", "label": "Codex(Master)", "document": "master", "admin": true },
+      { "id": "front", "label": "Claude-front", "document": "team" },
+      { "id": "backend", "label": "Claude-backend", "document": "backend" },
+      { "id": "tester", "label": "Codex(Tester)", "document": "tester" },
+      { "id": "shots", "label": "Codex-shots", "document": "team" },
+      { "id": "design", "label": "Codex(Design)", "document": "design" }
+    ],
+    "programs": [
+      { "id": "image", "label": "이미지 스타일 분석·생성", "prefix": ["P2-02", "P1-06-STYLE"] },
+      { "id": "audio", "label": "오디오 분석·음악 생성", "prefix": ["P1-07", "P2-03"] },
+      { "id": "shorts", "label": "쇼츠 분석·일반 쇼츠 제작", "prefix": ["P1-08", "P1-06-SHORTS"] },
+      { "id": "admin", "label": "운영 관리자·개발 문서", "prefix": ["P1-00", "MASTER", "P4-", "P1-06-ADMIN"] }
+    ],
+    "documents": [
+      { "id": "team-rules", "label": "팀 공통 운영 기준", "path": "AI_TEAM_RULES.md", "group": "공통", "role": "master", "scope": "모든 역할의 협업" },
+      { "id": "dev-docs", "label": "개발 문서 관리 운영 지침", "path": "docs/dev-management/OPERATIONS.md", "group": "공통", "role": "master", "scope": "작업 상태, 요청, 지침 검수" },
+      { "id": "harness", "label": "하네스 운영", "path": "harness/OPERATIONS.md", "group": "분야", "role": "master", "scope": "Controller 업무 상태와 자동화" },
+      { "id": "media", "label": "미디어 개발 도구", "path": "docs/MEDIA_TOOLS.md", "group": "분야", "role": "backend", "scope": "미디어 도구 및 테스트" },
+      { "id": "plan", "label": "마스터 개발 플랜", "path": "docs/MASTER_DEVELOPMENT_PLAN.md", "group": "프로그램", "role": "master", "scope": "이미지·오디오·쇼츠와 관리자 진행 계획" },
+      { "id": "team", "label": "팀 연락표와 인수인계", "path": "docs/TEAM.md", "group": "역할", "role": "master", "scope": "실제 담당 역할과 세션" },
+      { "id": "master", "label": "Codex Master 역할", "path": "docs/team/CODEX_MASTER.md", "group": "역할", "role": "master", "scope": "작업·검수 총괄" },
+      { "id": "backend", "label": "Backend 역할", "path": "docs/team/CODEX_BACKEND.md", "group": "역할", "role": "backend", "scope": "서버·저장소" },
+      { "id": "tester", "label": "Tester 역할", "path": "docs/team/CODEX_TESTER.md", "group": "역할", "role": "tester", "scope": "독립 검수" },
+      { "id": "design", "label": "Design 역할", "path": "docs/team/CODEX_DESIGN.md", "group": "역할", "role": "design", "scope": "관리자 UI와 접근성" }
+    ]
+  }
+]

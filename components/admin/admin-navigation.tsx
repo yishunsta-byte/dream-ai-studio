@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import Link from "next/link";
 import type { IconName } from "@/components/ui/Icon";
 import { useSessionBoundary } from "@/components/auth/session-boundary";
 import styles from "./admin.module.css";
@@ -214,6 +215,7 @@ export function AdminNavigation() {
           <span className={styles.navEmoji} data-emoji={emoji} aria-hidden="true" />{label}
         </a>
       </li>)}
+      <li><Link href="/admin/dev-docs" prefetch={false}>개발 문서 관리</Link></li>
     </ul>
   </nav>;
 }

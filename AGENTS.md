@@ -16,6 +16,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 [팀 공통 운영 기준](AI_TEAM_RULES.md), [현재 마스터 플랜](docs/MASTER_DEVELOPMENT_PLAN.md), [현행 역할·터미널](docs/TEAM.md)과 작업 카드 및 관련 역할 지침을 확인한다. `docs/PLAN.md`와 `docs/REVIEW.md`는 세부 제품 계약·검수 이력에 적용한다. 기존 승인과 사용자 변경을 보호한다.
 
+개발 작업 시작·인계·검수 전과 관리자 요청을 처리할 때 [개발 문서 관리 운영 지침](docs/dev-management/OPERATIONS.md)을 읽는다.
+
 ## 마스터 플랜 갱신과 작업 배정 (사용자 지정, 2026-11-21)
 
 - Master가 직접 작업을 끝냈거나 세션에서 결과·수정·인계를 받으면 `docs/MASTER_DEVELOPMENT_PLAN.md`의 상세 상태와 진행 표를 먼저 갱신하고 `docs/dev-plan.html`을 동기화한다. 자체 검수, 독립 검수, 병합, 배포를 실제 확인 수준에 맞춰 기록한다.
