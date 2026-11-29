@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { cleanMarkdown, DevDocsError, id, type Actor } from "./model";
 
-const role = z.object({ id, label: z.string().min(1), session: z.string().optional(), document: id.optional(),
+const role = z.object({ id, label: z.string().min(1), aliases: z.array(z.string().min(1)).optional(), session: z.string().optional(), document: id.optional(),
   principal: z.string().min(1).optional(), admin: z.boolean().optional() });
 const document = z.object({ id, label: z.string().min(1), path: z.string().min(1), group: z.enum(["공통", "분야", "프로그램", "역할"]),
   role: id.optional(), scope: z.string().optional() });
@@ -12,7 +12,9 @@ const project = z.object({ id, name: z.string().min(1), admins: z.array(z.uuid()
   controller: z.boolean().default(false), roles: z.array(role), programs: z.array(z.object({ id, label: z.string(), prefix: z.array(z.string()).default([]) })),
   documents: z.array(document) });
 export type Project = z.infer<typeof project>;
+export type ProjectView = Pick<Project, "id" | "name" | "roles" | "programs" | "documents">;
 export type DocumentEntry = z.infer<typeof document>;
+export type DocumentSource = ReturnType<typeof documentSource>;
 export function controlDirectory() {
   const configured = process.env.DREAM_HARNESS_CONTROL_ROOT;
   return configured ? resolve(configured) : join(process.cwd(), "tmp", "master-harness");

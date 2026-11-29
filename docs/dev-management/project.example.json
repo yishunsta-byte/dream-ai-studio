@@ -8,11 +8,11 @@
     "roles": [
       { "id": "admin", "label": "관리자" },
       { "id": "master", "label": "Codex(Master)", "document": "master", "admin": true },
-      { "id": "front", "label": "Claude-front", "document": "team" },
-      { "id": "backend", "label": "Claude-backend", "document": "backend" },
-      { "id": "tester", "label": "Codex(Tester)", "document": "tester" },
-      { "id": "shots", "label": "Codex-shots", "document": "team" },
-      { "id": "design", "label": "Codex(Design)", "document": "design" }
+      { "id": "front", "label": "Claude-front", "aliases": ["Front", "Claude(Front)", "Codex(Front)"], "document": "team" },
+      { "id": "backend", "label": "Claude-backend", "aliases": ["Backend", "Claude(Backend)", "Claude(Backende)", "Codex(Backend 임시)"], "document": "backend" },
+      { "id": "tester", "label": "Codex(Tester)", "aliases": ["Tester", "Codex Tester", "Claude(Tester)"], "document": "tester" },
+      { "id": "shots", "label": "Codex-shots", "aliases": ["Codex(Shots)"], "document": "team" },
+      { "id": "design", "label": "Codex(Design)", "aliases": ["Design", "Codex design"], "document": "design" }
     ],
     "programs": [
       { "id": "image", "label": "이미지 스타일 분석·생성", "prefix": ["P2-02", "P1-06-STYLE"] },

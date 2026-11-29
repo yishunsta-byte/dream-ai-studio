@@ -3,7 +3,7 @@ import { AdminDevDocs, type DevDocsQuery } from "@/components/admin/admin-dev-do
 import { adminLoginPath } from "@/lib/auth/config";
 import { getRenderAuth } from "@/lib/auth/render";
 import { devDocsPath, tabs } from "@/lib/dev-docs/model";
-import { accessibleProjects } from "@/lib/dev-docs/projects";
+import { readProjects, type DevDocsAccess } from "@/lib/dev-docs/read";
 
 export async function renderAdminDevDocs(raw: Record<string, string | string[] | undefined>, requestedTab: string) {
   const auth = await getRenderAuth();
@@ -17,10 +17,11 @@ export async function renderAdminDevDocs(raw: Record<string, string | string[] |
       ? adminLoginPath({ error: "forbidden" }) : auth.kind === "denied" && auth.status === 503
         ? adminLoginPath({ error: "unavailable" }) : adminLoginPath({ next }));
   }
-  let projects: ReturnType<typeof accessibleProjects> = [];
+  let projects: DevDocsAccess[] = [];
   let sourceError = false;
-  try { projects = accessibleProjects(auth.userId); } catch { sourceError = true; }
-  const project = query.project ? projects.find(item => item.id === query.project) : projects[0];
-  if (!sourceError && query.project && !project) notFound();
-  return <AdminDevDocs email={auth.email} projects={projects} project={project} tab={tab} query={query} sourceError={sourceError} />;
+  try { projects = await readProjects(auth.userId); } catch { sourceError = true; }
+  const access = query.project ? projects.find(item => item.project.id === query.project) : projects[0];
+  if (!sourceError && query.project && !access) notFound();
+  return <AdminDevDocs email={auth.email} projects={projects.map(item => item.project)}
+    access={access} tab={tab} query={query} sourceError={sourceError} />;
 }

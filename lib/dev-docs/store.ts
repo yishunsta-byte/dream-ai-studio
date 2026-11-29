@@ -13,14 +13,14 @@ type Proof = { documentCommit?: (request: WorkRequest, commit: string) => boolea
 const decode = <T>(row?: JsonRow) => row && JSON.parse(row.data) as T;
 const legacyStates: Record<string, TaskState> = {
   READY: "planned", QUEUED: "planned", RUNNING: "active", REVIEW: "review", VERIFIED: "review",
-  INTEGRATED: "review", DONE: "done", BLOCKED: "blocked", FAILED: "blocked", SEND_UNCERTAIN: "blocked",
+  INTEGRATED: "review", DONE: "done", CANCELLED: "cancelled", BLOCKED: "blocked", FAILED: "blocked", SEND_UNCERTAIN: "blocked",
 };
 const legacyRequestStates: Record<string, WorkRequest["status"]> = {
   OPEN: "open", REPORTED: "active", DEFERRED: "open", VERIFIED: "verified", ANSWERED: "verified", REJECTED: "rejected",
 };
 const graph: Record<TaskState, TaskState[]> = {
   planned: ["active", "blocked"], approval: [], active: ["review", "blocked"],
-  review: ["active", "done", "blocked"], blocked: ["active"], done: [],
+  review: ["active", "done", "blocked"], blocked: ["active"], done: [], cancelled: [],
 };
 const note = (value: unknown) => typeof value === "string" ? value : "";
 const array = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -58,7 +58,8 @@ class DevDocsStore {
       const latest = byTask.get(row.task);
       const data = latest && JSON.parse(latest.data);
       const program = this.project.programs.find(program => program.prefix.some(prefix => row.task.startsWith(prefix)));
-      const assignedRole = this.project.roles.find(item => item.label === card.role || item.id === card.role);
+      const assignedRole = this.project.roles.find(item => item.label === card.role || item.id === card.role ||
+        (typeof card.role === "string" && item.aliases?.includes(card.role)));
       const state = legacyStates[row.state] ?? "blocked";
       return {
         id: row.task, title: note(card.summary) || row.task, program: program?.id ?? "", role: assignedRole?.id ?? note(card.role),
@@ -101,6 +102,18 @@ class DevDocsStore {
     finally { this.db.exec("RELEASE dev_docs_snapshot"); }
   }
 
+  publication() {
+    this.db.exec("SAVEPOINT dev_docs_publication");
+    try {
+      const data = this.readSnapshot();
+      const items = new Set([...data.tasks, ...data.requests].map(item => item.id));
+      const history = Object.fromEntries([...items].map(id => [id, this.history(id)]));
+      return { data, history };
+    } finally {
+      this.db.exec("RELEASE dev_docs_publication");
+    }
+  }
+
   private readSnapshot() {
     const tasks = [
       ...this.controllerTasks(),
@@ -122,7 +135,7 @@ class DevDocsStore {
     tasks.sort(order);
     const waiting = new Set(requests.filter(r => r.type === "approval" && (r.status === "open" || r.status === "active")).map(r => r.task));
     for (const task of tasks) {
-      if (task.source === "controller" && task.state === "planned" && waiting.has(task.id)) task.state = "approval";
+      if (task.source === "controller" && (task.state === "planned" || task.originalState === "BLOCKED") && waiting.has(task.id)) task.state = "approval";
     }
     return { tasks, requests, asOf: Date.now() };
   }

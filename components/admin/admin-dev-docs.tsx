@@ -4,18 +4,18 @@ import { ProtectedContent, SessionBoundary } from "@/components/auth/session-bou
 import { Card, StatusPill } from "@/components/ui/primitives";
 import { applyFilters, byTab, deployLabels, devDocsPath, requestLabels, requestStates, tabs, taskLabels,
   type Filters, type History, type Tab, type Task, type WorkRequest } from "@/lib/dev-docs/model";
-import { documentSource, type Project } from "@/lib/dev-docs/projects";
-import { withDevDocs } from "@/lib/dev-docs/store";
+import type { DocumentSource, ProjectView } from "@/lib/dev-docs/projects";
+import { readDocument, readHistory, readWork, type DevDocsAccess } from "@/lib/dev-docs/read";
 import { DevCommand, Field } from "./admin-dev-docs-form";
 import { AdminHeader } from "./admin-header";
 import styles from "./admin-dev-docs.module.css";
 import admin from "./admin.module.css";
 
-export type DevDocsQuery = Filters & { project?: string; task?: string; request?: string; doc?: string; group?: string };
+export type DevDocsQuery = Filters & { project?: string; task?: string; request?: string; doc?: string; group?: string; section?: string };
 const pairs = (record: Record<string, string>) => Object.entries(record).map(([value, label]) => ({ value, label }));
 const named = (items: { id: string; label: string }[]) => items.map(({ id, label }) => ({ value: id, label }));
 const label = (items: { id: string; label: string }[], id: string) => items.find(item => item.id === id)?.label || id || "미등록";
-const roleLabel = (project: Project, id: string) => id === "admin" ? "관리자" : label(project.roles, id);
+const roleLabel = (project: ProjectView, id: string) => id === "admin" ? "관리자" : label(project.roles, id);
 const path = (tab: Tab, project: string, query: DevDocsQuery = {}) =>
   `${devDocsPath}/${tab}?${new URLSearchParams({ project, ...query })}`;
 const time = (iso?: string | null) => iso ? new Intl.DateTimeFormat("ko-KR", {
@@ -39,7 +39,7 @@ function Entries({ entries }: { entries: History[] }) {
     </li>)}</ol> : <p>처리 이력이 없습니다.</p>}</details>;
 }
 
-function TaskList({ tasks, project, tab, filters }: { tasks: Task[]; project: Project; tab: Tab; filters: Filters }) {
+function TaskList({ tasks, project, tab, filters }: { tasks: Task[]; project: ProjectView; tab: Tab; filters: Filters }) {
   if (!tasks.length) return <p role="status">조건에 맞는 작업이 없습니다.</p>;
   return <ul className={styles.list}>{tasks.map(task => <li key={task.id}>
     <div className={styles.row}>
@@ -51,7 +51,7 @@ function TaskList({ tasks, project, tab, filters }: { tasks: Task[]; project: Pr
     {task.state === "blocked" && <p className={styles.plain}>{task.next}</p>}
   </li>)}</ul>;
 }
-function TaskFilters({ project, tab, query }: { project: Project; tab: Tab; query: DevDocsQuery }) {
+function TaskFilters({ project, tab, query }: { project: ProjectView; tab: Tab; query: DevDocsQuery }) {
   return <form className={styles.grid} action={`${devDocsPath}/${tab}`}>
     <input type="hidden" name="project" value={project.id} />
     <Field name="q" label="작업 ID 또는 제목" value={query.q} optional />
@@ -63,7 +63,7 @@ function TaskFilters({ project, tab, query }: { project: Project; tab: Tab; quer
     <div className={styles.actions}><button>필터 적용</button><Link href={path(tab, project.id)} prefetch={false}>초기화</Link></div>
   </form>;
 }
-function NewTask({ project }: { project: Project }) {
+function NewTask({ project }: { project: ProjectView }) {
   return <details><summary>예정 작업 등록</summary>
     {project.roles.length && project.programs.length ? <DevCommand project={project.id} kind="task-create" label="작업 등록"
       destination={path("planned", project.id, { task: "{id}" }).replace("%7Bid%7D", "{id}")}>
@@ -87,7 +87,7 @@ const choices: Partial<Record<Task["state"], [string, string][]>> = {
   blocked: [["active", "재개"]],
 };
 
-function RequestForm({ project, task, document }: { project: Project; task?: Task; document?: ReturnType<typeof documentSource> }) {
+function RequestForm({ project, task, document }: { project: ProjectView; task?: Task; document?: DocumentSource }) {
   if (document) return <DevCommand project={project.id} kind="request-create" label="수정안 등록"
     fixed={{ type: "proposal", document: document.entry.id, base: document.version, ...(document.entry.role ? { role: document.entry.role } : {}) }}
     destination={path("requests", project.id, { request: "{id}" }).replace("%7Bid%7D", "{id}")}>
@@ -107,7 +107,7 @@ function RequestForm({ project, task, document }: { project: Project; task?: Tas
     <Field name="scope" label="실행 범위와 대상 환경" area /><Field name="next" label="선행 조건과 결과 확인 방법" area />
   </DevCommand>;
 }
-function TaskDetail({ project, task, requests, entries }: { project: Project; task: Task; requests: WorkRequest[]; entries: History[] }) {
+function TaskDetail({ project, task, requests, entries, writable }: { project: ProjectView; task: Task; requests: WorkRequest[]; entries: History[]; writable: boolean }) {
   const handoff = !task.assignedAt ? { action: "assign", label: "배정 기록" }
     : !task.deliveredAt ? { action: "deliver", label: "전달 기록" }
       : !task.acceptedAt ? { action: "accept", label: "수락 기록" } : null;
@@ -126,30 +126,30 @@ function TaskDetail({ project, task, requests, entries }: { project: Project; ta
     ]} />
     {requests.length > 0 && <p className={styles.row}>연결 요청 {requests.map(r => <Link key={r.id} href={path("requests", project.id, { request: r.id })}>{r.id} · {requestStates[r.status]}</Link>)}</p>}
     <Entries entries={entries} />
-    {task.source === "manual" && task.state === "planned" && handoff && <details><summary>{handoff.label}</summary>
+    {writable && task.source === "manual" && task.state === "planned" && handoff && <details><summary>{handoff.label}</summary>
       <DevCommand key={task.revision} project={project.id} kind="task-assign" label={handoff.label}
         fixed={{ id: task.id, revision: task.revision, action: handoff.action }}>
         {handoff.action === "assign" && <Field name="session" label="실제 작업 세션" value={task.session} />}
         <Field name="evidence" label="배정·전달·수락 근거" />
       </DevCommand>
     </details>}
-    {task.source === "manual" && choices[task.state] && <details><summary>진행 상태 기록</summary>
+    {writable && task.source === "manual" && choices[task.state] && <details><summary>진행 상태 기록</summary>
       <DevCommand key={task.revision} project={project.id} kind="task-move" label="상태 저장" fixed={{ id: task.id, revision: task.revision }}>
         <Field name="state" label="다음 상태" options={choices[task.state]!.map(([value, label]) => ({ value, label }))} />
         <Field name="note" label="착수·차단·후속 사유" area />
         <Field name="evidence" label="검수·완료 근거 (해당 시 필수)" optional />
       </DevCommand>
     </details>}
-    {task.source === "manual" && task.state === "done" && <details><summary>배포 상태 기록</summary>
+    {writable && task.source === "manual" && task.state === "done" && <details><summary>배포 상태 기록</summary>
       <DevCommand key={task.revision} project={project.id} kind="deployment" label="배포 기록 저장" fixed={{ id: task.id, revision: task.revision }}>
         <Field name="deployment" label="배포 상태" options={pairs(deployLabels)} /><Field name="version" label="버전 또는 커밋" />
         <Field name="evidence" label="배포 또는 미배포 근거" />
       </DevCommand>
     </details>}
-    <details><summary>연결 요청 등록</summary><RequestForm project={project} task={task} /></details>
+    {writable && <details><summary>연결 요청 등록</summary><RequestForm project={project} task={task} /></details>}
   </Card>;
 }
-function RequestDetail({ project, request, entries }: { project: Project; request: WorkRequest; entries: History[] }) {
+function RequestDetail({ project, request, entries, writable }: { project: ProjectView; request: WorkRequest; entries: History[]; writable: boolean }) {
   return <Card className={styles.panel}>
     <h2>{request.title}</h2>
     <Facts items={[
@@ -162,7 +162,7 @@ function RequestDetail({ project, request, entries }: { project: Project; reques
     {request.proposed && <details><summary>수정안 원문</summary><pre className={`${styles.plain} ${styles.source}`}>{request.proposed}</pre></details>}
     <Entries entries={entries} />
     {request.source === "controller" ? <p>Controller에 등록된 요청입니다. 기존 하네스에서 관리자 답변과 처리 근거를 기록하면 여기에 표시됩니다.</p>
-      : ["open", "active"].includes(request.status) && <DevCommand key={request.revision} project={project.id} kind="request-move" label="처리 저장"
+      : writable && ["open", "active"].includes(request.status) && <DevCommand key={request.revision} project={project.id} kind="request-move" label="처리 저장"
         fixed={{ id: request.id, revision: request.revision }}>
         <Field name="action" label="처리" options={[
           ...(request.status === "open" ? [{ value: "start", label: "처리 착수" }] : []),
@@ -176,7 +176,9 @@ function RequestDetail({ project, request, entries }: { project: Project; reques
   </Card>;
 }
 
-function Requests({ project, requests, query, tasks, asOf }: { project: Project; requests: WorkRequest[]; query: DevDocsQuery; tasks: Task[]; asOf: number }) {
+function Requests({ project, requests, query, tasks, asOf, writable }: {
+  project: ProjectView; requests: WorkRequest[]; query: DevDocsQuery; tasks: Task[]; asOf: number; writable: boolean;
+}) {
   const filtered = requests.filter(r => (!query.role || r.role === query.role) && (!query.state || r.status === query.state)
     && (!query.program || tasks.some(t => t.id === r.task && t.program === query.program))
     && (!["7", "30"].includes(query.days ?? "") || (r.updated && Date.parse(r.updated) >= asOf - Number(query.days) * 86400000))
@@ -197,19 +199,51 @@ function Requests({ project, requests, query, tasks, asOf }: { project: Project;
       <div className={styles.meta}>{requestLabels[r.type]} · {requestStates[r.status]} · {roleLabel(project, r.role)} · {time(r.updated)}</div>
       <Link href={path("overview", project.id, { task: r.task })}>{r.task}</Link>
     </li>)}</ul> : <p role="status">조건에 맞는 요청이 없습니다.</p>}
-    <p>요청은 연결할 작업의 상세 화면에서 등록할 수 있습니다.</p>
+    {writable && <p>요청은 연결할 작업의 상세 화면에서 등록할 수 있습니다.</p>}
   </Card>;
 }
 
-function Guidelines({ project, query, requests }: { project: Project; query: DevDocsQuery; requests?: WorkRequest[] }) {
+function GuidelineText({ project, source, query }: { project: ProjectView; source: DocumentSource; query: DevDocsQuery }) {
+  const lines = source.content.split("\n");
+  const sections: { label: string; line: number }[] = [];
+  let fence: string | undefined;
+  if (source.content.length > 65536) lines.forEach((text, line) => {
+    const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    if (boundary && (!fence || (boundary[1][0] === fence[0] && boundary[1].length >= fence.length && !boundary[2].trim()))) {
+      fence = fence ? undefined : boundary[1];
+      return;
+    }
+    const heading = !fence && /^##\s+(.+)$/.exec(text);
+    if (heading) sections.push({ label: heading[1], line });
+  });
+  const selectedIndex = sections.findIndex(({ label }) => label === query.section);
+  const selected = selectedIndex < 0 ? 0 : selectedIndex;
+  const whole = query.section === "all" || !sections.length;
+  const content = whole ? source.content : lines.slice(selected === 0 ? 0 : sections[selected].line, sections[selected + 1]?.line).join("\n");
+  const href = (section?: string) => path("guidelines", project.id, { ...query, section });
+  return <>
+    {sections.length > 0 && <details className={styles.documentSections}>
+      <summary>문서 목차 · {whole ? "전체 원문" : sections[selected].label}</summary>
+      <ul className={styles.list}>{sections.map(({ label, line }, index) => <li key={line}>
+        <Link href={href(index === 0 ? undefined : label)} prefetch={false}
+          aria-current={!whole && selected === index ? "location" : undefined}>{label}</Link>
+      </li>)}</ul>
+      <Link href={href("all")} prefetch={false} aria-current={whole ? "location" : undefined}>전체 원문 보기</Link>
+    </details>}
+    <pre className={`${styles.plain} ${styles.source}`}>{content}</pre>
+  </>;
+}
+
+async function Guidelines({ access, query, requests }: { access: DevDocsAccess; query: DevDocsQuery; requests?: WorkRequest[] }) {
+  const { project } = access;
   const groups = ["공통", "분야", "프로그램", "역할"];
   const normalized = query.q?.toLowerCase();
   const matches = project.documents.filter(doc => (!query.group || doc.group === query.group)
     && (!normalized || `${doc.label} ${doc.path} ${doc.scope ?? ""}`.toLowerCase().includes(normalized)));
-  let source: ReturnType<typeof documentSource> | undefined;
+  let source: DocumentSource | undefined;
   let unavailable = "";
   if (query.doc) {
-    try { source = documentSource(project, query.doc); }
+    try { source = await readDocument(access, query.doc); }
     catch (error) { unavailable = error instanceof Error ? error.message : "지침 원본을 읽을 수 없습니다."; }
   }
   return <>
@@ -234,22 +268,23 @@ function Guidelines({ project, query, requests }: { project: Project; query: Dev
       <h2>{source.entry.label}</h2>
       <Facts items={[["원문 경로", source.entry.path], ["원문 버전", source.version], ["마지막 갱신", time(source.updated)],
         ["담당", source.entry.role ? roleLabel(project, source.entry.role) : "보강 필요"], ["적용 범위", source.entry.scope ?? "보강 필요"]]} />
-      <pre className={`${styles.plain} ${styles.source}`}>{source.content}</pre>
+      <GuidelineText project={project} source={source} query={query} />
       <h3>지침 수정안과 반영 이력</h3>
       {requests ? <ul className={styles.list}>{requests.filter(item => item.document === source!.entry.id).map(item => <li key={item.id}>
         <Link href={path("requests", project.id, { request: item.id })}>{item.title}</Link> · {requestStates[item.status]} · {time(item.updated)}
         {item.evidence && <p className={styles.plain}>{item.evidence}</p>}
       </li>)}</ul> : <p>수정안 기록을 불러올 수 없습니다.</p>}
-      <details><summary>문서 수정안 작성</summary><RequestForm project={project} document={source} /></details>
+      {access.mode === "local" && <details><summary>문서 수정안 작성</summary><RequestForm project={project} document={source} /></details>}
     </Card>}
   </>;
 }
 
-function Overview({ project, tasks, requests, asOf }: { project: Project; tasks: Task[]; requests: WorkRequest[]; asOf: number }) {
+function Overview({ project, tasks, requests, asOf }: { project: ProjectView; tasks: Task[]; requests: WorkRequest[]; asOf: number }) {
   const open = requests.filter(r => r.status === "open" || r.status === "active");
   const active = byTab(tasks, "active");
   const threshold = asOf - 7 * 86400000;
   const stale = active.filter(t => !t.updated || Date.parse(t.updated) < threshold);
+  const cancelled = tasks.filter(task => task.state === "cancelled");
   return <>
     <Card className={styles.panel}><h2>작업과 요청 현황</h2>
       <div className={styles.row}>
@@ -267,25 +302,26 @@ function Overview({ project, tasks, requests, asOf }: { project: Project; tasks:
       })}</ul> : <p>등록된 역할이 없습니다. 프로젝트 등록 파일에 역할을 추가해 주세요.</p>}
     </Card>
     <Card className={styles.panel}><h2>7일 이상 갱신되지 않은 작업</h2><TaskList project={project} tab="active" tasks={stale} filters={{}} /></Card>
+    {cancelled.length > 0 && <Card className={styles.panel}><h2>취소된 작업</h2><TaskList project={project} tab="overview" tasks={cancelled} filters={{}} /></Card>}
   </>;
 }
 
-export function AdminDevDocs({ email, projects, project, tab, query, sourceError }: {
-  email: string; projects: Project[]; project?: Project; tab: Tab; query: DevDocsQuery; sourceError: boolean;
+export async function AdminDevDocs({ email, projects, access, tab, query, sourceError }: {
+  email: string; projects: ProjectView[]; access?: DevDocsAccess; tab: Tab; query: DevDocsQuery; sourceError: boolean;
 }) {
+  const project = access?.project;
+  const writable = access?.mode === "local";
   let data: { tasks: Task[]; requests: WorkRequest[]; asOf: number } | undefined;
   let entries: History[] = [];
   let selectedTask: Task | undefined;
   let selectedRequest: WorkRequest | undefined;
-  if (project) {
+  if (access) {
     try {
-      ({ data, entries, selectedTask, selectedRequest } = withDevDocs(project, store => {
-        const data = store.snapshot();
-        const selectedTask = query.task ? data.tasks.find(t => t.id === query.task) : undefined;
-        const selectedRequest = tab === "requests" && query.request ? data.requests.find(r => r.id === query.request) : undefined;
-        const item = selectedRequest?.id ?? selectedTask?.id;
-        return { data, selectedTask, selectedRequest, entries: item ? store.history(item) : [] };
-      }));
+      data = await readWork(access);
+      selectedTask = query.task ? data.tasks.find(t => t.id === query.task) : undefined;
+      selectedRequest = tab === "requests" && query.request ? data.requests.find(r => r.id === query.request) : undefined;
+      const item = selectedRequest?.id ?? selectedTask?.id;
+      if (item) entries = await readHistory(access, item);
     } catch { sourceError = true; }
   }
   const title = tabs.find(([value]) => value === tab)?.[1];
@@ -304,26 +340,25 @@ export function AdminDevDocs({ email, projects, project, tab, query, sourceError
         </nav>
         <section className={styles.stack} aria-label={title}>
           {!project && <Card className={styles.panel}>{sourceError
-            ? <p role="alert">프로젝트 등록 원본을 불러올 수 없습니다.</p>
-            : process.env.VERCEL && !process.env.DREAM_HARNESS_CONTROL_ROOT
-              ? <><h2>운영 데이터가 연결되지 않았습니다</h2><p>작업과 지침을 표시하려면 운영 앱에서 Controller의 프로젝트 등록과 작업 저장소를 읽을 수 있어야 합니다.</p></>
-              : <><h2>등록된 프로젝트가 없습니다</h2><p>운영 호스트에서 <code>docs/dev-management/project.example.json</code>을 참고해 Controller 폴더의 <code>dev-docs-projects.json</code>에 프로젝트와 관리자 계정 ID를 등록해 주세요.</p></>}</Card>}
-          {project && <><h2>{title} · {project.name}</h2>
+            ? <p role="alert">프로젝트 등록 원본을 불러올 수 없습니다. Controller 발행 상태와 운영 저장소 연결을 확인해 주세요.</p>
+            : <><h2>등록된 프로젝트가 없습니다</h2><p>운영 호스트에서 <code>docs/dev-management/project.example.json</code>을 참고해 Controller 폴더의 <code>dev-docs-projects.json</code>에 프로젝트와 관리자 계정 ID를 등록해 주세요.</p></>}</Card>}
+          {access && project && <><h2>{title} · {project.name}</h2>
             {sourceError && <Card className={styles.panel}><p role="alert">작업 상태 원본을 가져오지 못했습니다. Controller와 저장 경로를 확인해 주세요.</p></Card>}
-            {tab === "guidelines" && <Guidelines project={project} query={query} requests={data?.requests} />}
+            {access.mode === "published" && <p className={styles.meta}>Controller 발행 {time(access.refreshedAt)} · 변경은 연결된 관리 화면에서 처리합니다.</p>}
+            {tab === "guidelines" && <Guidelines access={access} query={query} requests={data?.requests} />}
             {data && <>
-              {selectedTask && <TaskDetail project={project} task={selectedTask} requests={data.requests.filter(r => r.task === selectedTask.id)} entries={entries} />}
+              {selectedTask && <TaskDetail project={project} task={selectedTask} requests={data.requests.filter(r => r.task === selectedTask.id)} entries={entries} writable={writable} />}
               {query.task && !selectedTask && <p role="alert">이 프로젝트에서 작업을 찾을 수 없습니다.</p>}
-              {selectedRequest && <RequestDetail project={project} request={selectedRequest} entries={entries} />}
+              {selectedRequest && <RequestDetail project={project} request={selectedRequest} entries={entries} writable={writable} />}
               {query.request && !selectedRequest && tab === "requests" && <p role="alert">이 프로젝트에서 요청을 찾을 수 없습니다.</p>}
               {tab === "overview" && <Overview project={project} {...data} />}
-              {tab === "requests" && <Requests project={project} {...data} query={query} />}
+              {tab === "requests" && <Requests project={project} {...data} query={query} writable={writable} />}
               {["active", "completed", "approval", "planned"].includes(tab) && <Card className={styles.panel}>
                 <TaskFilters project={project} tab={tab} query={query} />
                 <TaskList project={project} tab={tab} tasks={applyFilters(byTab(data.tasks, tab), query, data.asOf)} filters={{
                   role: query.role || "", program: query.program || "", state: query.state || "", days: query.days || "", q: query.q || "",
                 }} />
-                {tab === "planned" && <NewTask project={project} />}
+                {tab === "planned" && writable && <NewTask project={project} />}
               </Card>}
             </>}
           </>}

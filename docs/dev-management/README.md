@@ -21,7 +21,21 @@
 3. 기존 Controller를 읽는 프로젝트만 `controller: true`로 지정한다. 한 Controller 파일은 하나의 프로젝트에 연결한다. 단독 관리자 프로젝트는 `controller: false`로 두고 관리자 역할 하나와 실제 프로그램을 등록해 시작할 수 있다. 한 호스트에서 여러 프로젝트를 운영해도 각 요청은 해당 프로젝트의 관리자 UUID와 등록 목록을 다시 검사한다.
 4. 팀 역할의 `session`에는 [팀 연락표](../TEAM.md)에서 확인한 실제 세션 ID를 적는다. CLI 사용이 필요한 역할에만 `principal`로 해당 역할을 사용하는 운영 호스트의 OS 계정 이름을 바인딩한다. 완료 판정 권한이 있는 세션은 `admin: true`를 지정한다. 관리자 웹 ID와 CLI 운영체제 계정은 각각 현재 인증 경계에서 확인한다.
 
-등록 파일과 SQLite DB는 저장소에 커밋하지 않는다. 다른 배포 호스트에서 운영하려면 기존 Supabase 인증이 적용된 영속 Next 호스트가 같은 Controller 저장소와 승인된 문서 체크아웃을 읽을 수 있어야 한다. Vercel 서버리스의 임시 파일 시스템에서는 로컬 Controller를 연결할 수 없다. 해당 환경은 저장소가 연결되기 전까지 등록 안내 또는 원본 오류로 표시한다. 새 서비스, 서버리스용 복제 DB, 운영 비밀값은 이 기능 설치에 추가하지 않는다.
+등록 파일과 SQLite DB는 저장소에 커밋하지 않는다. `roles[].aliases`에는 기존 Controller에서 같은 역할로 기록한 이름만 매핑한다. 원래 작업 ID와 담당 세션은 그대로 조회한다.
+
+## Vercel에서 작업·요청·지침 조회
+
+Vercel은 기존 Supabase 프로젝트에 발행한 조회 데이터를 서버에서 읽는다. 조회 데이터는 등록된 관리자 UUID의 세션으로 제한한다. 작성, 승인 처리, 수정안 반영은 Controller에 연결된 관리 화면 또는 기존 CLI에서 처리한다.
+
+1. 기존 Supabase 프로젝트에서 [전용 조회 스키마](../../lib/db/postgres/dev-docs/0001_install.sql)를 적용한다. 브라우저의 `authenticated` 역할은 등록된 본인의 행만 조회한다. 쓰기는 Controller 호스트의 기존 `service_role`에서 트랜잭션으로 발행한다. Vercel은 기존 Supabase 로그인과 공개 설정을 사용한다.
+2. Controller 호스트에 `DREAM_HARNESS_CONTROL_ROOT`와 기존 `NEXT_PUBLIC_SUPABASE_URL`, 로컬 `SUPABASE_SERVICE_ROLE_KEY`를 사용한다. 아래 점검으로 메뉴별 건수, 읽을 수 없는 원문 및 발행 크기를 확인하고 적용한다. 스크립트는 작업·요청·이력을 일관된 SQLite 시점에서 읽고, 지침은 등록 색인에서 읽는다.
+
+   ```powershell
+   node --env-file=.env.local --import tsx scripts/publish-dev-docs.ts dream-ai-studio --check
+   node --env-file=.env.local --import tsx scripts/publish-dev-docs.ts dream-ai-studio --apply
+   ```
+
+3. Controller 원본 갱신 후 다시 발행하면 운영 메뉴는 새 데이터와 발행 시각을 표시한다. 실제 운영 계정으로 각 화면과 문서 원문을 확인하고 다른 계정의 접근 차단을 확인한다.
 
 ## 작업과 요청
 

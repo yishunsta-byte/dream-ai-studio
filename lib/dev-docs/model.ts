@@ -12,7 +12,7 @@ export const tabs = [
 ] as const;
 export type Tab = typeof tabs[number][0];
 export const taskLabels = {
-  planned: "예정", approval: "승인 대기", active: "진행 중", review: "검수 대기", blocked: "차단", done: "완료",
+  planned: "예정", approval: "승인 대기", active: "진행 중", review: "검수 대기", blocked: "차단", done: "완료", cancelled: "취소",
 } as const;
 export type TaskState = keyof typeof taskLabels;
 export const requestLabels = {

@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
+const published = process.argv.includes("--published");
 const root = join(repo, "tmp", "dev-docs-http-" + randomUUID());
 const docs = join(root, "source");
 await mkdir(docs, { recursive: true });
@@ -41,8 +42,23 @@ function authCookie(user) {
 }
 const cookies = { owner: authCookie(owner), outsider: authCookie(outsider), ordinary: authCookie(ordinary), unregistered: authCookie(unregistered) };
 const auth = createServer((request, response) => {
-  const user = request.url === "/auth/v1/user" && users.get(request.headers.authorization);
-  response.writeHead(user ? 200 : 401, { "content-type": "application/json" }).end(JSON.stringify(user ?? { message: "unauthorized" }));
+  const user = users.get(request.headers.authorization);
+  const url = new URL(request.url, "http://fixture.invalid");
+  const reply = (status, body) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+  if (url.pathname === "/auth/v1/user") return reply(user ? 200 : 401, user ?? { message: "unauthorized" });
+  if (published && url.pathname === "/rest/v1/dream_dev_docs_snapshots") {
+    assert.equal(request.method, "GET");
+    if (!user) return reply(401, { message: "unauthorized" });
+    if (user.id !== owner.id) return reply(200, []);
+    const key = url.searchParams.get("item_key")?.slice(3);
+    if (key === "project") {
+      return reply(200, [{ project_id: "dream", payload: { project, refreshedAt: new Date().toISOString() } }]);
+    }
+    if (url.searchParams.get("project_id") !== "eq.dream") return reply(200, []);
+    const payload = publishedRows[key];
+    return reply(200, payload ? [{ payload }] : []);
+  }
+  return reply(404, { message: "fixture endpoint unavailable" });
 });
 await new Promise(resolve => auth.listen(0, "127.0.0.1", resolve));
 
@@ -53,6 +69,17 @@ const project = { id: "dream", name: "Dream 문서 검수", admins: [owner.id], 
   documents: [{ id: "guide", label: "역할 운영 지침", path: "RULES.md", group: "역할", role: "front", scope: "검수" },
     { id: "missing", label: "미연결 원본", path: "MISSING.md", group: "공통" },
     { id: "unsafe", label: "허용 범위 밖", path: "../OTHER.md", group: "공통" }] };
+const publishedTask = { id: "LEGACY-01", title: "Controller 기존 착수", role: "front", source: "controller",
+  program: "image", dependencies: [], state: "active", priority: "P2", revision: 0 };
+const publishedRequest = { id: "HUMAN-EXISTING", task: publishedTask.id, title: "기존 관리자 요청", role: "admin", type: "execution",
+  source: "controller", status: "open", revision: 0 };
+const publishedRows = {
+  work: { tasks: [publishedTask], requests: [publishedRequest] },
+  history: { [publishedRequest.id]: [{ item: publishedRequest.id, actor: "Controller", action: "HUMAN_REQUEST",
+    at: new Date().toISOString(), detail: "실행 범위 확인" }] },
+  "doc:guide": { entry: project.documents[0], content: note, version: createHash("sha256").update(note).digest("hex"),
+    updated: new Date().toISOString() },
+};
 await writeFile(join(root, "dev-docs-projects.json"), JSON.stringify([project,
   { ...project, id: "other", name: "별개 프로젝트", admins: [outsider.id], controller: false,
     documents: [{ ...project.documents[0], path: "OTHER.md" }] }]));
@@ -72,9 +99,10 @@ const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =
   /^(path|systemroot|windir|temp|tmp|pathext|comspec|systemdrive|localappdata|userprofile|username)$/i.test(key))),
   NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", DREAM_AUTH_MODE: "supabase",
   NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:" + auth.address().port, NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-public",
-  DREAM_ALLOWED_EMAILS: [owner, outsider, unregistered].map(user => user.email).join(","), DREAM_HARNESS_CONTROL_ROOT: root, DREAM_DATA_ROOT: root,
+  DREAM_ALLOWED_EMAILS: [owner, outsider, unregistered].map(user => user.email).join(","),
+  ...(published ? { VERCEL: "1" } : { DREAM_HARNESS_CONTROL_ROOT: root }), DREAM_DATA_ROOT: root,
 };
-const program = 'const next=require("next")({dev:true,webpack:true,hostname:"127.0.0.1"});next.prepare().then(()=>{const server=require("node:http").createServer(next.getRequestHandler());server.listen(0,"127.0.0.1",()=>console.log("DEV DOCS READY "+server.address().port));});';
+const program = 'const next=require("next")({dev:true,webpack:true,hostname:"127.0.0.1"});next.prepare().then(()=>{const server=require("node:http").createServer(next.getRequestHandler());server.listen(0,"127.0.0.1",()=>{const port=server.address().port;if(process.env.VERCEL)process.env.DREAM_SITE_URL="http://127.0.0.1:"+port;console.log("DEV DOCS READY "+port);});});';
 const startup = join(root, "start.cjs");
 await writeFile(startup, program);
 const child = spawn(process.execPath, [startup], { cwd: repo, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -139,6 +167,17 @@ try {
   const forbiddenPage = await call(base + "/guidelines?project=dream&doc=guide", cookies.outsider, 404);
   assert.ok(!forbiddenPage.text.includes("기본 지침"));
   await call(api.replace("/dream", "/other") + "/document/guide", cookies.owner, 404);
+  if (published) {
+    assert.match((await get(base + "/overview")).text, /Controller 발행/);
+    assert.match((await get(base + "/active")).text, /Controller 기존 착수/);
+    assert.match((await get(base + "/requests?request=HUMAN-EXISTING")).text, /실행 범위 확인/);
+    assert.equal((await get(api + "/document/guide")).json().content, note);
+    assert.equal((await get(api + "/request/HUMAN-EXISTING")).json().item.task, "LEGACY-01");
+    assert.equal((await get(api + "/request/HUMAN-EXISTING")).json().history.length, 1);
+    await get(api + "/document/missing", 503);
+    await send({}, 503);
+    console.log("PASS: published project, seven tabs, linked requests and history, document reads, cross-account protection, write refusal");
+  } else {
   await call(api, cookies.owner, 403, {
     method: "POST", headers: { origin: "http://different.invalid", "content-type": "application/json" }, body: "{}",
   });
@@ -211,6 +250,7 @@ try {
   const empty = (await get(base + "/completed?project=dream&q=not-found")).text;
   assert.ok(empty.includes("조건에 맞는 작업이 없습니다."));
   console.log("PASS: 7 direct tab routes, top menu and content order, authentication, project boundaries, request + task lifecycle, concurrent writes, CLI proof, conflicts, document rendering");
+  }
   if (process.argv.includes("--browser")) {
     const descriptor = join(root, "browser.json");
     await writeFile(descriptor, JSON.stringify({ origin, cookie: cookies.owner }));

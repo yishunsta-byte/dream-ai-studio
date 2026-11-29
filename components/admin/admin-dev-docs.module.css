@@ -40,6 +40,9 @@
 .actions button:disabled { opacity: .55; cursor: wait; }
 .plain { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .source { max-height: 70vh; overflow: auto; padding: .7rem; border: 1px solid var(--line, #555969); }
+.documentSections { margin-block: .8rem; }
+.documentSections summary, .documentSections [aria-current] { font-weight: var(--weight-semibold); }
+.documentSections ul { max-height: 17rem; overflow-y: auto; }
 .description { display: grid; grid-template-columns: minmax(86px, max-content) 1fr; row-gap: .45rem; column-gap: .8rem; }
 .description dt { font-weight: 600; }
 .description dd { margin: 0; min-width: 0; }
