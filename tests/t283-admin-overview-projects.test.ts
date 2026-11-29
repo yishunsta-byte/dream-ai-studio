@@ -41,7 +41,7 @@ const ok = (body: unknown) => ({ status: 200, body, headers: { "cache-control": 
 const unavailable = { status: 503, body: { error: "x", code: "PROJECT_READ_UNAVAILABLE" }, headers: { "cache-control": "no-store" } };
 const row = (id: string, status: string, title: string) => ({ id, title, menuId: "shopping-shorts", menuLabel: "쇼핑숏츠", aspect: "9:16", lengthSec: 15,
   updatedAt: "2026-11-19T01:00:00.000Z", status, nextStage: "plan", ownerId: "should-not-render", inputs: { secret: "INPUT-SECRET-283" } });
-async function page() { const { default: AdminPage } = await import("@/app/admin/page"); return AdminPage(); }
+async function page() { const { default: AdminPage } = await import("@/app/admin/page"); return AdminPage({ searchParams: Promise.resolve({}) }); }
 async function settle(run: () => Promise<unknown>) { try { return { value: await run() }; } catch (error) { return { error: error as Error & { to?: string } }; } }
 const html = (node: unknown) => isValidElement(node) ? renderToStaticMarkup(node) : "";
 const text = (markup: string) => markup.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");

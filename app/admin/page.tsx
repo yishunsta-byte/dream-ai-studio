@@ -19,7 +19,7 @@ import { createAdminPublicationHttp } from "@/lib/public-showcase/admin-publicat
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: `관리 화면 · ${appConfig.name}`, robots: { index: false, follow: false } };
 
-export default async function AdminPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> } = {}) {
+export default async function AdminPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const query = await searchParams;
   if (typeof query?.devDocsTab === "string") return renderAdminDevDocs(query, query.devDocsTab);
   const auth = await getRenderAuth();

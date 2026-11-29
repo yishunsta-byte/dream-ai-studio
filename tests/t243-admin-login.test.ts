@@ -104,7 +104,7 @@ describe("T-243 proxy", () => {
 describe("T-243 관리 허브 /admin(서버에서 다시 판정)", () => {
   async function page() {
     const { default: AdminPage } = await import("@/app/admin/page");
-    return AdminPage();
+    return AdminPage({ searchParams: Promise.resolve({}) });
   }
   it("로그인 없음 401·허용 밖 403·설정 없음 503은 그리기 전에 관리자 로그인으로 보낸다", async () => {
     ready();
