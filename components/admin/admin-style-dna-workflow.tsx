@@ -16,6 +16,8 @@ import {
   styleDnaListEngines, styleDnaTargetChoices, testRequest, testStyleDna, testUploadRequest, usdText, usageBased, generationCostText, generationModelLabel,
   type AnalyzeSource, type EngineChoice, type EngineState, type LibraryOutcome, type OpOutcome, type StyleDnaCode,
 } from "./style-dna-client";
+import { needsStyleDnaAnalysisCopy, prepareStyleDnaAnalysisCopy, styleDnaImageFileIssue,
+  styleDnaImageSelectionMiB, styleDnaImageTypes } from "./style-dna-image-upload";
 import { FlaskConical, HelpCircle, Loader2, Microscope, Moon, Sliders, Sparkles, Sun, Upload, Wand2 } from "./style-dna-original/icons";
 import { StudioCameraLighting, StudioDnaBars, StudioHelp, StudioPalette, StudioReport, StudioReportWaiting, StudioScanOverlay } from "./style-dna-original/studio-parts";
 import { REFINE_QUICK, StudioRefine } from "./style-dna-original/studio-refine";
@@ -40,8 +42,6 @@ import styles from "./admin-style-dna-workflow.module.css";
 const panelLogin = adminLoginPath({ next: "/admin#admin-style-dna" });
 const originalLogin = adminLoginPath({ next: "/admin/style-dna" });
 const LAST = "dream:style-dna:last";
-const UPLOAD_LIMIT = 4 * 1024 * 1024;
-const TYPES = ["image/jpeg", "image/png", "image/webp"];
 const LIMITS = { guidance: 800, feedback: 600, subject: 500, url: 4096 };
 type Step = "library" | "analyze" | "refine" | "test";
 type Model = StyleDnaResultModel;
@@ -80,7 +80,7 @@ type ExecuteNotes<T> = { lost?: string; paid?: { recordId: string; request: Paid
 const noSubscribe = () => () => {};
 const messages: Record<StyleDnaCode, string> = {
   invalid_input: "입력을 확인해 주세요. 주소는 직접 열리는 HTTPS 이미지여야 해요.",
-  too_large: "이미지가 4MiB를 넘어요. 더 작은 파일을 골라 주세요.",
+  too_large: "서버가 받을 수 있는 이미지 크기를 넘었어요. 파일을 다시 골라 주세요.",
   not_found: "기록이나 원본 이미지를 찾을 수 없어요. 보관함을 다시 불러와 주세요.",
   stale_credential: "Gemini 등록 버전이 바뀌었어요. 최신 설정을 다시 읽었으니 다시 실행해 주세요.",
   stale_revision: "다른 곳에서 새 보정 버전이 먼저 저장됐어요. 최신 기록을 다시 읽었어요.",
@@ -187,6 +187,9 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   // ① 분석
   const [sourceKind, setSourceKind] = useState<"file" | "url" | "record">("file");
   const [file, setFile] = useState<File | null>(null);
+  const [analysisCopy, setAnalysisCopy] = useState<File | null>(null);
+  const [copyIssue, setCopyIssue] = useState("");
+  const preparingCopy = useRef<AbortController | null>(null);
   const [url, setUrl] = useState("");
   const [mode, setMode] = useState<StyleDnaOptions["mode"]>("replicate");
   const [mutationLevel, setMutationLevel] = useState(30);
@@ -260,7 +263,10 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   useEffect(() => () => { active.current?.abort(); reading.current?.abort(); generationReading.current?.abort(); }, []);
   useEffect(() => { openId.current = record?.id; }, [record]);
   const previewUrl = useRef<string | null>(null);
-  useEffect(() => () => { if (previewUrl.current) URL.revokeObjectURL(previewUrl.current); }, []);
+  useEffect(() => () => {
+    preparingCopy.current?.abort();
+    if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+  }, []);
   const settings = library.kind === "ok" ? library.settings : null;
   const version = settings?.credentialVersion ?? 0;
   const ready = !!settings && version > 0 && !!settings.analysisModel;
@@ -563,9 +569,12 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
     void request.run(controller.signal);
   }
 
-  const source: AnalyzeSource | null = sourceKind === "file" ? (file ? { kind: "file", file } : null)
+  const fileProblem = sourceKind === "file" && file ? styleDnaImageFileIssue(file) || copyIssue : "";
+  const needsCopy = sourceKind === "file" && file !== null && needsStyleDnaAnalysisCopy(file);
+  const preparing = needsCopy && !analysisCopy && !fileProblem;
+  const uploadFile = needsCopy ? analysisCopy : file;
+  const source: AnalyzeSource | null = sourceKind === "file" ? (uploadFile ? { kind: "file", file: uploadFile } : null)
     : sourceKind === "url" ? (url.trim() ? { kind: "url", url } : null) : record ? { kind: "record", id: record.id } : null;
-  const fileProblem = sourceKind === "file" && file ? (!TYPES.includes(file.type) ? "JPG·PNG·WebP 이미지만 분석할 수 있어요." : file.size > UPLOAD_LIMIT ? "이미지가 4MiB를 넘어요." : "") : "";
   const urlProblem = sourceKind === "url" && url.trim() && !/^https:\/\//i.test(url.trim()) ? "주소는 https://로 시작해야 해요." : "";
   // Backend 계약 확정 전: 서버 목록의 id를 그대로 보낸다(서버가 모르는 id는 서버가 거절).
   const options: StyleDnaOptions = { mode, guidance: guidance.trim(), mutationLevel: mode === "mutate" ? mutationLevel : 30, includeImageTag,
@@ -712,19 +721,34 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   // 파일을 고르면 미리보기 주소를 새로 만들고(이전 것은 해제) 128px로 줄여 색을 미리 잰다. 늦게 끝난 이전 측정은 버린다.
   const pick = (next: File | null | undefined) => {
     if (!next) return;
+    preparingCopy.current?.abort();
     changed(); setSourceKind("file"); setFile(next); setPicked(true);
+    setAnalysisCopy(null); setCopyIssue("");
     if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
     previewUrl.current = null;
-    if (!TYPES.includes(next.type)) { setPreview(null); return; }
-    const url = URL.createObjectURL(next);
-    previewUrl.current = url;
-    setPreview({ url, colors: [] });
-    void previewPalette(url).then(colors => setPreview(current => current?.url === url ? { url, colors } : current));
+    setPreview(null);
+    if (styleDnaImageFileIssue(next)) return;
+    const showFile = (image: File) => {
+      const url = URL.createObjectURL(image);
+      previewUrl.current = url;
+      setPreview({ url, colors: [] });
+      void previewPalette(url).then(colors => setPreview(current => current?.url === url ? { url, colors } : current));
+    };
+    if (!needsStyleDnaAnalysisCopy(next)) { showFile(next); return; }
+    const controller = new AbortController();
+    preparingCopy.current = controller;
+    void prepareStyleDnaAnalysisCopy(next, controller.signal).then(copy => {
+      if (controller.signal.aborted) return;
+      setAnalysisCopy(copy);
+      showFile(copy);
+    }, () => {
+      if (!controller.signal.aborted) setCopyIssue("분석용 사본을 만들지 못했어요. 해상도를 낮추거나 다른 이미지를 골라 주세요.");
+    });
   };
   const showPreview = sourceKind === "file" && picked && !!preview;
   const shownImage = showPreview ? preview.url : record?.original.href ?? null;
   const shownPalette = showPreview ? preview.colors : view?.palette ?? [];
-  const paletteNote = showPreview ? "고른 파일에서 브라우저가 직접 잰 색이에요(서버로 보내지 않아요). 분석하면 서버 실측 5색으로 바뀌어요."
+  const paletteNote = showPreview ? "브라우저가 미리보기에서 잰 색이에요. 분석하면 서버 실측 5색으로 바뀌어요."
     : view ? "서버가 원본 이미지에서 실제로 잰 5색이에요." : "이미지를 고르면 주요 색이 여기에 표시돼요.";
   const analyzing = running === "이미지 분석";
   const libraryState: LibraryState = library.kind === "loading" ? { kind: "loading" } : library.kind === "ok" ? { kind: "ok", items: library.items }
@@ -822,10 +846,10 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
               onDrop={event => { event.preventDefault(); setDrag(false); pick(event.dataTransfer.files?.[0]); }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {shownImage ? <img src={shownImage} alt="업로드된 이미지 미리보기" />
-                : <><Upload size={28} /><span className={studio.dropTitle}>클릭 또는 파일 끌어다 놓기</span><span className={studio.dropHint}>JPG · PNG · WebP (최대 4MB)</span></>}
+                : <><Upload size={28} /><span className={studio.dropTitle}>클릭 또는 파일 끌어다 놓기</span><span className={studio.dropHint}>JPG · PNG · WebP (최대 {styleDnaImageSelectionMiB} MiB)</span></>}
               {picked && file && <span className={studio.fileName}>{file.name}</span>}
             </button>}
-            <input ref={fileInput} className={studio.hiddenInput} type="file" accept={TYPES.join(",")} tabIndex={-1} aria-hidden aria-invalid={!!fileProblem || undefined}
+            <input ref={fileInput} className={studio.hiddenInput} type="file" accept={styleDnaImageTypes.join(",")} tabIndex={-1} aria-hidden aria-invalid={!!fileProblem || undefined}
               onChange={event => { pick(event.target.files?.[0]); event.target.value = ""; }} />
             <div className={studio.sourceAlt} role="radiogroup" aria-label="분석 대상">
               {(["file", "url", "record"] as const).map(kind => <label key={kind} className={studio.imageTag}>
@@ -836,6 +860,8 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
               <input type="url" inputMode="url" maxLength={LIMITS.url} value={url} aria-invalid={!!urlProblem || undefined} placeholder="https://"
                 onChange={event => { changed(); setUrl(event.target.value); }} /></label>}
             {sourceKind === "record" && record && <p className={studio.cardNote}>&apos;{record.title}&apos;의 저장된 원본({record.original.width}×{record.original.height})을 새 기록으로 다시 분석해요.</p>}
+            {preparing && <p className={studio.cardNote} role="status">분석용 이미지 사본을 준비하고 있어요.</p>}
+            {needsCopy && analysisCopy && <p className={studio.cardNote}>분석용 사본 { (analysisCopy.size / 1024 / 1024).toFixed(2) } MiB를 보내고 보관함에 저장해요.</p>}
             <p className={studio.cardNote} id={`${id}-analyze-info`}>시작하면 이미지 사본과 분석 설정을 {engineShort}에 보내고 결과를 보관함에 저장해요.</p>
             <button type="submit" className={studio.primary} aria-describedby={`${id}-analyze-info ${id}-operation-status`} disabled={!analyzeReady || !engineReady || busy}>
               {analyzing ? <Loader2 size={16} className={studio.spin} /> : <Sparkles size={16} />}{analyzing ? "이미지 시퀀싱 중..." : "이미지 시퀀싱 시작"}</button>
