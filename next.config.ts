@@ -12,10 +12,10 @@ const analysisMedia=["./node_modules/.dream-reference-media/**/*"];
 const audioCompletionRoute = process.env.TURBOPACK
   ? "/api/admin/audio-uploads/\\[id\\]/route"
   : "/api/admin/audio-uploads/\\[id\\]!(/**)";
-// Style DNA has a dedicated Vercel function for its longer analysis timeout.
-// Include the modules loaded by the launcher and the external App Route runtime.
+// Functions with dedicated Vercel bundles need the launcher and external App
+// Route dependencies in their own trace.
 // Trace these entry points again when upgrading Next.js.
-const styleDnaRuntime = [
+const nextAppRouteRuntime = [
   "./node_modules/@swc/helpers/_/_interop_require_default/package.json",
   "./node_modules/@swc/helpers/cjs/_interop_require_default.cjs",
   "./node_modules/@swc/helpers/esm/_interop_require_default.js",
@@ -50,6 +50,7 @@ const styleDnaRuntime = [
   "./node_modules/next/dist/shared/lib/router/utils/{app-paths.js,index.js,interception-routes.js,is-dynamic.js,parse-loader-tree.js,sorted-routes.js}",
   "./node_modules/next/package.json",
 ];
+const referenceAnalysisRuntime = [...analysisMedia, ...nextAppRouteRuntime];
 // The approved Markdown root is resolved at runtime. Turbopack also traces the
 // repository's render sources for that filesystem read. Keep them out of these functions.
 const devDocsTraceExcludes = ["./render/**/*"];
@@ -66,11 +67,16 @@ async rewrites() {
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
 outputFileTracingIncludes:{
-  "/api/admin/reference-analysis": analysisMedia,
+  "/api/admin/reference-analysis": referenceAnalysisRuntime,
+  "/api/admin/reference-analysis/route": referenceAnalysisRuntime,
+  "/api/admin/analysis-credentials": nextAppRouteRuntime,
+  "/api/admin/analysis-credentials/route": nextAppRouteRuntime,
+  "/api/admin/analysis-credentials/test": nextAppRouteRuntime,
+  "/api/admin/analysis-credentials/test/route": nextAppRouteRuntime,
   "/api/admin/audio-analysis": analysisMedia,
   [audioCompletionRoute]: analysisMedia,
-  "/api/admin/style-dna": styleDnaRuntime,
-  "/api/admin/style-dna/route": styleDnaRuntime,
+  "/api/admin/style-dna": nextAppRouteRuntime,
+  "/api/admin/style-dna/route": nextAppRouteRuntime,
 },outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,
