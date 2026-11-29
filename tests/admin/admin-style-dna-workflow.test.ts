@@ -120,6 +120,30 @@ describe("P1-06 Style DNA 작업실(화면 쪽 통신)", () => {
     expect(await readStyleDnaLibrary()).toEqual({ kind: "ok", items: [], settings: old });
   });
 
+  it("화면 조회는 일시 오류 뒤 GET 한 번만 다시 보내고, 권한 오류나 취소 뒤에는 다시 보내지 않는다", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply(500, {}))
+      .mockResolvedValueOnce(reply(200, { items: [], settings: { credentialVersion: 3 } }))
+      .mockResolvedValueOnce(reply(403, {}))
+      .mockRejectedValueOnce(new TypeError("network failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    const retry = { retryTransient: true };
+    const recovered = readStyleDnaLibrary(undefined, retry);
+    await vi.advanceTimersByTimeAsync(600);
+    await expect(recovered).resolves.toMatchObject({ kind: "ok", settings: { credentialVersion: 3 } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls.every(([, request]) => !request.method && !request.body)).toBe(true);
+    await expect(readStyleDnaLibrary(undefined, retry)).resolves.toEqual({ kind: "forbidden" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const controller = new AbortController();
+    const cancelled = expect(readStyleDnaLibrary(controller.signal, retry)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    await cancelled;
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it("색 근접도·피사체 자리·변형 단계 표시", () => {
     const palette = [{ hex: "#1f6f6a", share: 0.6 }, { hex: "#e8d5b0", share: 0.4 }];
     expect(paletteProximity(palette, palette)).toBe(100);

@@ -240,7 +240,8 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void readStyleDnaLibrary(controller.signal).then(outcome => {
+    void readStyleDnaLibrary(controller.signal, { retryTransient: true }).then(outcome => {
+      if (controller.signal.aborted) return;
       setLibrary(outcome);
       // 목록에 엔진 상태가 없거나(예전 서버) 목록을 못 읽었으면 예전처럼 등록 정보를 따로 조회한다.
       if (outcome.kind !== "ok" || styleDnaListEngines(outcome.settings) === "legacy")
@@ -721,6 +722,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   // 파일을 고르면 미리보기 주소를 새로 만들고(이전 것은 해제) 128px로 줄여 색을 미리 잰다. 늦게 끝난 이전 측정은 버린다.
   const pick = (next: File | null | undefined) => {
     if (!next) return;
+    reopened.current = true;
     preparingCopy.current?.abort();
     changed(); setSourceKind("file"); setFile(next); setPicked(true);
     setAnalysisCopy(null); setCopyIssue("");
@@ -755,9 +757,10 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
     : { kind: "error", text: { login: "로그인이 끝났어요.", forbidden: "이 계정에는 Style DNA 권한이 없어요.", unavailable: "Style DNA 저장소가 준비되지 않았어요.",
       failed: "보관함을 불러오지 못했습니다." }[library.kind], ...(library.kind === "login" ? { login: loginLink } : { retry: reloadLibrary }) };
   const stage = mutationStage(mutationLevel);
-  const libraryFeedback = library.kind === "loading" ? <p className={panel.status} role="status">보관함과 설정을 확인하는 중이에요.</p>
-    : library.kind !== "ok" ? <p className={panel.status} role="alert">
-      {{ login: "로그인이 끝났어요.", forbidden: "이 계정에는 Style DNA 권한이 없어요.", unavailable: "Style DNA 저장소가 준비되지 않았어요.", failed: "보관함을 읽지 못했어요." }[library.kind]}
+  const libraryStatusId = `${id}-library-status`;
+  const libraryFeedback = library.kind === "loading" ? <p id={libraryStatusId} className={panel.status} role="status">보관함과 분석 설정을 확인하는 중이에요.</p>
+    : library.kind !== "ok" ? <p id={libraryStatusId} className={panel.status} role="alert">
+      {{ login: "로그인이 끝났어요.", forbidden: "이 계정에는 Style DNA 권한이 없어요.", unavailable: "Style DNA 저장소에 연결될 때까지 분석을 시작할 수 없어요.", failed: "보관함과 분석 설정을 읽지 못해 분석을 시작할 수 없어요." }[library.kind]}
       {library.kind === "login" ? <> <a className={panel.link} href={loginLink}>관리자 로그인</a></> : <> <button type="button" className={panel.link} onClick={reloadLibrary}>다시 확인</button></>}
     </p> : null;
   const analyzeHint = step === "analyze" ? engineWarn : null;
@@ -863,7 +866,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
             {preparing && <p className={studio.cardNote} role="status">분석용 이미지 사본을 준비하고 있어요.</p>}
             {needsCopy && analysisCopy && <p className={studio.cardNote}>분석용 사본 { (analysisCopy.size / 1024 / 1024).toFixed(2) } MiB를 보내고 보관함에 저장해요.</p>}
             <p className={studio.cardNote} id={`${id}-analyze-info`}>시작하면 이미지 사본과 분석 설정을 {engineShort}에 보내고 결과를 보관함에 저장해요.</p>
-            <button type="submit" className={studio.primary} aria-describedby={`${id}-analyze-info ${id}-operation-status`} disabled={!analyzeReady || !engineReady || busy}>
+            <button type="submit" className={studio.primary} aria-describedby={`${id}-analyze-info ${id}-operation-status${libraryFeedback ? ` ${libraryStatusId}` : ""}`} disabled={!analyzeReady || !engineReady || busy}>
               {analyzing ? <Loader2 size={16} className={studio.spin} /> : <Sparkles size={16} />}{analyzing ? "이미지 시퀀싱 중..." : "이미지 시퀀싱 시작"}</button>
             {libraryFeedback}
             {operationFeedback}

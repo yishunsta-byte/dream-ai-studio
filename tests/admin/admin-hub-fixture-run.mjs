@@ -219,9 +219,9 @@ const styleDna={
   engines:Object.fromEntries((["openai","anthropic"] as const).map(provider=>[provider,(sdQuery.get("styleDnaEngines")??"").split(",").includes(provider)
     ?{configured:true,modelId:provider==="openai"?"gpt-fixture-vision":"claude-fixture-vision",version:provider==="openai"?2:5,updatedAt:"2026-11-22T00:00:00.000Z"}
     :{configured:false,modelId:null,version:0,updatedAt:null}])) as Record<string,{configured:boolean;modelId:string|null;version:number;updatedAt:string|null}>,
-  // ?styleDnaHold=list: 첫 목록을 붙잡는다(불러오는 중 확인), ?styleDnaListFault=<상태>: 첫 목록 한 번 실패(보관함 오류·다시 확인).
+  // ?styleDnaHold=list: 첫 목록을 붙잡는다. ?styleDnaListFault=500,500: 두 조회를 연속 실패시킨다.
   records:[] as SdRecord[], hold:sdQuery.get("styleDnaHold")??"", seq:0, done:{} as Record<string,{hash:string;status:number;body:unknown}>,
-  faults:{list:sdQuery.get("styleDnaListFault")?[{status:Number(sdQuery.get("styleDnaListFault")),body:{code:"failed"}}]:[],get:[],analyze:[],refine:[],test:[],engines:sdQuery.get("styleDnaEnginesFault")?[{status:Number(sdQuery.get("styleDnaEnginesFault")),body:{code:"failed"}}]:[],compare:[],delete:[]} as Record<string,({status:number;body:unknown}|{lost:true|"before"})[]>,
+  faults:{list:(sdQuery.get("styleDnaListFault")??"").split(",").filter(Boolean).map(status=>({status:Number(status),body:{code:"failed"}})),get:[],analyze:[],refine:[],test:[],engines:sdQuery.get("styleDnaEnginesFault")?[{status:Number(sdQuery.get("styleDnaEnginesFault")),body:{code:"failed"}}]:[],compare:[],delete:[]} as Record<string,({status:number;body:unknown}|{lost:true|"before"})[]>,
   media(id:string,name:string,width:number,height:number,palette:{hex:string;share:number}[]){
     // 비교 픽셀 준비(CMD-20261125-014): ?styleDnaResultMedia=delay:<ms>|fail이면 원본이 아닌(시험 결과) 이미지 주소에 ?m=을 붙여 서버가 늦추거나 실패한다.
     const late=name!=="original"?sdQuery.get("styleDnaResultMedia"):null;

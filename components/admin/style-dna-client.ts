@@ -237,8 +237,17 @@ export const engineBasisText = (basis: StyleDnaRecordedEngine | undefined, provi
   : `${engineLabel(provider ?? "gemini")} · 모델 기록 없음(이전 방식)`;
 export const recordPath = (id: string) => `${styleDnaPath}/${encodeURIComponent(id)}`;
 
-export async function readStyleDnaLibrary(signal?: AbortSignal): Promise<LibraryOutcome> {
-  const response = await fetch(styleDnaPath, { cache: "no-store", credentials: "same-origin", signal });
+export async function readStyleDnaLibrary(signal?: AbortSignal, { retryTransient = false } = {}): Promise<LibraryOutcome> {
+  const get = () => fetch(styleDnaPath, { cache: "no-store", credentials: "same-origin", signal });
+  let response = await get().catch(error => {
+    if (!retryTransient || signal?.aborted || !(error instanceof TypeError)) throw error;
+    return null;
+  });
+  if (!response || (retryTransient && [500, 502, 503, 504].includes(response.status))) {
+    signal?.throwIfAborted();
+    await pause(600, signal);
+    response = await get();
+  }
   if (response.status === 401) return { kind: "login" };
   if (response.status === 403) return { kind: "forbidden" };
   if (response.status === 503) return { kind: "unavailable" };

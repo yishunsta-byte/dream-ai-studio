@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 // 3. 다른 카드(썸네일 단추) 열기 → 그 기록의 분석 화면·'보관한 분석을 열었어요'. 지침 입력 → 또 다른 기록 열기에서는 지침 그대로 →
 //    '새 이미지 분석' → 기록 닫힘·빈 폼(지침 비움)·마지막 기록 기억 지움.
 // 4. 카드를 연 뒤 새로고침 → 마지막 기록 복귀는 바로 분석 화면(보관함 거치지 않음). 기억이 없으면 새로고침 첫 화면 = 보관함.
-// 5. 첫 목록 실패(?styleDnaListFault=500) → 오류 안내·'다시 확인' → 목록. 빈 보관함 → 원본 빈 카드·API 연동 링크·'첫 이미지 분석하기' → 분석 폼.
+// 5. 첫 목록 실패 뒤 자동 재조회, 두 번 실패하면 오류 안내·'다시 확인'. 빈 보관함 → 원본 빈 카드·API 연동 링크·'첫 이미지 분석하기' → 분석 폼.
 // 6. 삭제(④-4b, Backend 0727932 계약 대역): 휴지통 → '삭제 확인'/'취소'(초점 '취소'), 취소 → 휴지통으로 초점. 503 → 안내·목록·확인 상태 그대로.
 //    다시 '삭제 확인' → 본문 없는 DELETE 204 → 카드 빠짐·안내로 초점·목록 다시 읽기. 열린 기록 삭제 → 기록 닫힘·마지막 기록 기억 지움·빈 보관함.
 //    404(이미 없음) → 목록에서 뺌. 연결 끊김 → 목록 그대로·'다시 확인'은 DELETE 없이 상세 GET: 200 = 삭제 안 됨(그대로), 503 = 그대로·다시 확인,
@@ -170,6 +170,10 @@ try {
 
     console.log("STEP 5 " + width);
     await go(`styleDnaSeed=1&styleDnaListFault=500&w=${width}`);
+    await settled();
+    assert.deepEqual((await view()).cards?.map(card => card.title), [SEED]);
+    assert.equal(await page.evaluate(() => window.__premiere.requests().filter(request => request.path === "/api/admin/style-dna" && request.method === "GET").length), 2);
+    await go(`styleDnaSeed=1&styleDnaListFault=500,500&w=${width}`);
     await until((LIB) => !!eval(LIB)?.querySelector("[role=alert]"), "error", LIB);
     v = await view();
     assert.match(v.error, /^보관함을 불러오지 못했습니다\.다시 확인$/);
