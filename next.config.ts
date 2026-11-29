@@ -17,12 +17,17 @@ const analysisRoutes = {
   "/api/admin/audio-analysis": analysisMedia,
   [audioCompletionRoute]: analysisMedia,
 };
+// The approved Markdown root is resolved at runtime. Turbopack also traces the
+// repository's render sources for that filesystem read. Keep them out of these functions.
+const devDocsTraceExcludes = ["./render/**/*"];
 const config:NextConfig={reactStrictMode:true,poweredByHeader:false,
 async rewrites() {
   return { beforeFiles: [{ source: "/media/public/:slug/:generation/play.:ext(mp4|webm|mp3|m4a)", destination: "/api/publication-playback" }], afterFiles: [], fallback: [] };
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
 outputFileTracingIncludes:analysisRoutes,outputFileTracingExcludes:{
+  "/admin/dev-docs/**": devDocsTraceExcludes,
+  "/api/admin/dev-docs/**": devDocsTraceExcludes,
   "/*":["./data/**/*","./storage/**/*","./backups/**/*","./tmp/**/*","./.tools/**/*","./.env*",...(runtimePrefix?[...["data","storage","backups","tmp",".tools"].map(name=>`${runtimePrefix}/${name}/**/*`),`${runtimePrefix}/.env*`]:[])],
 }};
 export default config;
