@@ -12,10 +12,19 @@ const analysisMedia=["./node_modules/.dream-reference-media/**/*"];
 const audioCompletionRoute = process.env.TURBOPACK
   ? "/api/admin/audio-uploads/\\[id\\]/route"
   : "/api/admin/audio-uploads/\\[id\\]!(/**)";
-const analysisRoutes = {
+// The Vercel launcher loads Next's error inspector before this route starts.
+const nextErrorInspectorRuntime = [
+  "./node_modules/next/dist/server/app-render/work-unit-async-storage.external.js",
+  "./node_modules/next/dist/server/app-render/work-unit-async-storage-instance.js",
+  "./node_modules/next/dist/server/app-render/async-local-storage.js",
+  "./node_modules/next/dist/shared/lib/invariant-error.js",
+];
+const routeIncludes = {
   "/api/admin/reference-analysis": analysisMedia,
   "/api/admin/audio-analysis": analysisMedia,
   [audioCompletionRoute]: analysisMedia,
+  "/api/admin/style-dna": nextErrorInspectorRuntime,
+  "/api/admin/style-dna/route": nextErrorInspectorRuntime,
 };
 // The approved Markdown root is resolved at runtime. Turbopack also traces the
 // repository's render sources for that filesystem read. Keep them out of these functions.
@@ -32,7 +41,7 @@ async rewrites() {
   ], afterFiles: [], fallback: [] };
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
-outputFileTracingIncludes:analysisRoutes,outputFileTracingExcludes:{
+outputFileTracingIncludes:routeIncludes,outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,
   "/*":["./data/**/*","./storage/**/*","./backups/**/*","./tmp/**/*","./.tools/**/*","./.env*",...(runtimePrefix?[...["data","storage","backups","tmp",".tools"].map(name=>`${runtimePrefix}/${name}/**/*`),`${runtimePrefix}/.env*`]:[])],
