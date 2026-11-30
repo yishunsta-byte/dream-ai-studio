@@ -235,6 +235,11 @@ export async function verifyStyleDnaScene(context, approval) {
     const evidence = {};
     await startProfile(profile, async call => {
       const post = (test, value, who = actor) => call(path(test), { actor: who, input: value });
+      // Routing through the existing function keeps both public URLs and their method/auth behavior.
+      assert.equal((await call(path(byName.png.id), { actor })).status, 405);
+      await body(post(byName.png.id, input(scenes[0]), null), 401);
+      assert.deepEqual(await body(call("/api/admin/style-dna/" + recordId + "/refine", { actor, input: {} }), 400), { code: "invalid_input" });
+      await body(call(path(v7()) + "?sceneCandidateTestId=" + byName.png.id, { actor, input: input(scenes[0]) }), 404);
       // Refused before any write: bad body, unknown test, a test without a kept image, another account's record.
       await body(post(byName.png.id, { ...input(scenes[0]), extra: 1 }), 400);
       await body(post(v7(), input(scenes[0])), 404);

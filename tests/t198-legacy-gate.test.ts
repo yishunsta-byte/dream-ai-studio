@@ -122,7 +122,8 @@ const CLOUD_ONLY: Record<string, string[]> = {
   "../app/api/admin/shorts-vault/projects/route.ts": ["GET", "POST"],
   "../app/api/admin/shorts-vault/projects/[id]/route.ts": ["GET", "PUT", "DELETE"],
   "../app/api/admin/youtube-credentials/route.ts": ["GET", "PUT"],
-  "../app/api/admin/render-queue/route.ts": ["GET"],
+  // The shared admin function handles development document writes in hosted mode.
+  "../app/api/admin/render-queue/route.ts": ["GET", "POST"],
   "../app/api/projects/route.ts": ["GET"], "../app/api/projects/[id]/route.ts": ["GET"],
   "../app/api/projects/[id]/brief/route.ts": ["GET", "POST"],
   "../app/api/projects/[id]/plan/route.ts": ["GET", "POST"],
@@ -137,7 +138,6 @@ const CLOUD_ONLY: Record<string, string[]> = {
   "../app/api/admin/style-dna/[id]/media/[media]/route.ts": ["GET"],
   "../app/api/admin/style-dna/[id]/refine/route.ts": ["POST"],
   "../app/api/admin/style-dna/[id]/test-image/route.ts": ["GET", "POST"],
-  "../app/api/admin/style-dna/[id]/tests/[testId]/scene-candidate/route.ts": ["POST"],
   "../app/api/admin/style-dna/engine-credentials/route.ts": ["GET", "PUT"],
   "../app/api/admin/style-dna/generation-credentials/route.ts": ["GET", "PUT"],
   "../app/api/studio/reference-analysis/route.ts": ["POST"],

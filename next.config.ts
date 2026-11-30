@@ -12,6 +12,7 @@ const analysisMedia=["./node_modules/.dream-reference-media/**/*"];
 const audioCompletionRoute = process.env.TURBOPACK
   ? "/api/admin/audio-uploads/\\[id\\]/route"
   : "/api/admin/audio-uploads/\\[id\\]!(/**)";
+const styleDnaRefineRoute = "/api/admin/style-dna/\\[id\\]/refine";
 // Functions with dedicated Vercel bundles need the launcher and external App
 // Route dependencies in their own trace.
 // Trace these entry points again when upgrading Next.js.
@@ -63,6 +64,9 @@ async rewrites() {
     { source: "/api/admin/dev-docs/:devDocsProject", destination: "/api/admin/render-queue?devDocsProject=:devDocsProject" },
     { source: "/api/admin/dev-docs/:devDocsProject/:devDocsResource/:devDocsId",
       destination: "/api/admin/render-queue?devDocsProject=:devDocsProject&devDocsResource=:devDocsResource&devDocsId=:devDocsId" },
+    // Use the existing POST-only 55-second function for scene candidate registration.
+    { source: "/api/admin/style-dna/:id/tests/:testId/scene-candidate",
+      destination: "/api/admin/style-dna/:id/refine?sceneCandidateTestId=:testId" },
   ], afterFiles: [], fallback: [] };
 },
 images:{localPatterns:[{pathname:"/showcase/t240/**",search:""}]},
@@ -77,6 +81,8 @@ outputFileTracingIncludes:{
   [audioCompletionRoute]: analysisMedia,
   "/api/admin/style-dna": nextAppRouteRuntime,
   "/api/admin/style-dna/route": nextAppRouteRuntime,
+  [styleDnaRefineRoute]: nextAppRouteRuntime,
+  [`${styleDnaRefineRoute}/route`]: nextAppRouteRuntime,
 },outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,
