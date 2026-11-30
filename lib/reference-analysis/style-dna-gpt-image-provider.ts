@@ -96,13 +96,29 @@ async function decodePng(b64: string) {
   return { bytes, png: { sha256: createHash("sha256").update(bytes).digest("hex"), width: info.width, height: info.height, byteLength: bytes.length } };
 }
 
+// 429 분류(developers.openai.com/api/docs/guides/error-codes, 2026-11-30 열람). error.code가 정확히 같을 때만 쓴다.
+// - credit_balance_exhausted: 조직 선불 크레딧 소진 → 충전 전에는 다시 보내도 풀리지 않는다.
+// - organization_spend_limit_exceeded · project_spend_limit_exceeded · organization_usage_limit_exceeded: 월 지출·사용 한도.
+// - slow_down(type rate_limit_error): 일시 요청 제한 → 잠시 뒤 다시.
+// 코드가 없거나 모르는 429(문서의 "Rate limit reached for requests"는 코드가 없다)는 원인을 단정하지 않는 일반 안내로 둔다.
+// 공급자 원문·키는 오류 객체·응답·기록에 싣지 않는다(분류 코드만).
+const gptImageLimitCodes = new Set(["organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded"]);
+export function gptImage429(error: { code?: string | null; type?: string | null } | undefined): GptImageGenerationError {
+  const code = error?.code ?? "";
+  if (code === "credit_balance_exhausted") return new GptImageGenerationError("provider_credit_exhausted", false);
+  if (gptImageLimitCodes.has(code)) return new GptImageGenerationError("provider_limit_reached", false);
+  if (code === "slow_down" || (!code && error?.type === "rate_limit_error")) return new GptImageGenerationError("provider_busy", false);
+  return new GptImageGenerationError("provider_throttled", false);
+}
+
 async function rejection(response: Response, signal: AbortSignal) {
   const raw = await readBounded(response.body, maxErrorBytes, signal).catch(() => undefined);
-  let code = "";
-  try { const parsed = raw ? providerError.parse(JSON.parse(raw.toString("utf8"))).error : undefined; code = `${parsed?.code ?? ""} ${parsed?.type ?? ""}`; }
+  let error: { code?: string | null; type?: string | null } | undefined;
+  try { error = raw ? providerError.parse(JSON.parse(raw.toString("utf8"))).error : undefined; }
   catch { /* 본문 없는 오류도 상태 코드로 분류 */ }
+  const code = `${error?.code ?? ""} ${error?.type ?? ""}`;
   if (response.status === 400 && /moderation_blocked|content_policy_violation|safety/i.test(code)) return new GptImageGenerationError("content_rejected", false);
-  if (response.status === 429) return new GptImageGenerationError("provider_busy", false);
+  if (response.status === 429) return gptImage429(error);
   // 5xx·408은 공급자가 이미 처리(생성·과금)했는지 알 수 없다. 예약을 막아 두고 다시 보내지 않는다.
   if (response.status >= 500 || response.status === 408) return new GptImageGenerationError("generation_submission_unknown", true);
   return new GptImageGenerationError("provider_rejected", false);

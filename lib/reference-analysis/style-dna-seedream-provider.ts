@@ -50,6 +50,7 @@ export type SeedreamFailure = StyleDnaGenerationFailure;
 export const seedreamFailureStatus: Record<SeedreamFailure, number> = {
   generation_not_sent: 503, generation_submission_unknown: 504, generation_result_lost: 504,
   content_rejected: 422, provider_busy: 429, provider_rejected: 502, invalid_model_response: 502,
+  provider_credit_exhausted: 429, provider_limit_reached: 429, provider_throttled: 429,
 };
 export class SeedreamGenerationError extends Error {
   constructor(readonly code: SeedreamFailure, readonly submission: SeedreamSubmission, readonly providerStatus?: number) { super(code); }

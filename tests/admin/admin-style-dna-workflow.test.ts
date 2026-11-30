@@ -213,7 +213,8 @@ describe("P2-02 Seedream 5.5 시험 생성(화면 쪽 통신, 합성 응답)", (
 
   it("공급자 실패 코드는 끊김(lost)으로 뭉개지 않고 그대로 나눈다: 보내기 전 실패·전송 불명·결과 유실·거절", async () => {
     const cases = [[503, "generation_not_sent"], [504, "generation_submission_unknown"], [504, "generation_result_lost"], [422, "content_rejected"],
-      [429, "provider_busy"], [502, "provider_rejected"], [502, "invalid_model_response"]] as const;
+      [429, "provider_busy"], [502, "provider_rejected"], [502, "invalid_model_response"],
+      [429, "provider_credit_exhausted"], [429, "provider_limit_reached"], [429, "provider_throttled"]] as const;
     const fetchMock = vi.fn();
     for (const [status, code] of cases) fetchMock.mockResolvedValueOnce(reply(status, { code }));
     vi.stubGlobal("fetch", fetchMock);

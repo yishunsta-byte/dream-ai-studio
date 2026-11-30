@@ -200,7 +200,9 @@ export type StyleDnaUsageGeneration = {
 };
 /** 생성 공급자 실패 코드(서버 기록 코드). 보내기 전 실패만 공급자 요청이 없다. */
 export const styleDnaGenerationFailures = ["generation_not_sent", "generation_submission_unknown", "generation_result_lost",
-  "content_rejected", "provider_busy", "provider_rejected", "invalid_model_response"] as const;
+  "content_rejected", "provider_busy", "provider_rejected", "invalid_model_response",
+  // GPT Image 429 세분(OpenAI 공식 오류 코드): 크레딧 소진 · 조직/프로젝트 사용 한도 · 원인 코드 없는 429.
+  "provider_credit_exhausted", "provider_limit_reached", "provider_throttled"] as const;
 export type StyleDnaGenerationFailure = typeof styleDnaGenerationFailures[number];
 /** P2-02 A1: the provider's own image bytes, kept as received (no re-encoding) in dream_style_dna.originals.
  * Absent on tests saved before style-dna/0006 or without that table. The bytes never leave the server through this DTO. */

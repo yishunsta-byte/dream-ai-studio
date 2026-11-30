@@ -115,7 +115,17 @@ describe("GPT Image 어댑터(합성 전송만)", () => {
   });
 
   it.each([
-    ["429", () => new Response("{}", { status: 429 }), "provider_busy", false],
+    // 429는 OpenAI 공식 error.code로만 나눈다. 코드가 없거나 모르면 원인을 단정하지 않는 provider_throttled.
+    ["429 코드 없음", () => new Response("{}", { status: 429 }), "provider_throttled", false],
+    ["429 본문 JSON 아님", () => new Response("Too Many Requests", { status: 429 }), "provider_throttled", false],
+    ["429 크레딧 소진", () => Response.json({ error: { code: "credit_balance_exhausted", type: "insufficient_quota", message: "secret detail" } }, { status: 429 }), "provider_credit_exhausted", false],
+    ["429 조직 지출 한도", () => Response.json({ error: { code: "organization_spend_limit_exceeded" } }, { status: 429 }), "provider_limit_reached", false],
+    ["429 프로젝트 지출 한도", () => Response.json({ error: { code: "project_spend_limit_exceeded" } }, { status: 429 }), "provider_limit_reached", false],
+    ["429 조직 사용 한도", () => Response.json({ error: { code: "organization_usage_limit_exceeded" } }, { status: 429 }), "provider_limit_reached", false],
+    ["429 slow_down", () => Response.json({ error: { code: "slow_down", type: "rate_limit_error" } }, { status: 429 }), "provider_busy", false],
+    ["429 rate_limit_error 코드 없음", () => Response.json({ error: { code: null, type: "rate_limit_error" } }, { status: 429 }), "provider_busy", false],
+    ["429 insufficient_quota 코드 모름", () => Response.json({ error: { code: "something_new", type: "insufficient_quota" } }, { status: 429 }), "provider_throttled", false],
+    ["429 비슷한 코드는 정확히 같지 않으면 단정 안 함", () => Response.json({ error: { code: "credit_balance_exhausted_v2" } }, { status: 429 }), "provider_throttled", false],
     ["moderation", () => Response.json({ error: { code: "moderation_blocked", type: "image_generation_user_error" } }, { status: 400 }), "content_rejected", false],
     ["401", () => Response.json({ error: { code: "invalid_api_key" } }, { status: 401 }), "provider_rejected", false],
     ["500", () => new Response("oops", { status: 500 }), "generation_submission_unknown", true],
@@ -134,6 +144,9 @@ describe("GPT Image 어댑터(합성 전송만)", () => {
     expect(error).toBeInstanceOf(FluxGenerationError);
     expect(error).toMatchObject({ code, keepPending });
     expect(String(error.message)).not.toContain(key);
+    // 공급자 원문은 오류 객체에 싣지 않는다(분류 코드만).
+    expect(error.message).toBe(code);
+    expect(JSON.stringify(error)).not.toContain("secret detail");
   });
 
   it("1536×1024 PNG는 받지 않는다", async () => {

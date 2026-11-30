@@ -211,6 +211,7 @@ describe("Seedream 5.5 제출 상태 구분", () => {
     expect(await failure(reply(401, "AuthenticationError").adapter.generate({ apiKey: key, prompt: "p" })))
       .toMatchObject({ code: "provider_rejected", providerStatus: 401 });
     expect(seedreamFailureStatus).toEqual({ generation_not_sent: 503, generation_submission_unknown: 504, generation_result_lost: 504,
-      content_rejected: 422, provider_busy: 429, provider_rejected: 502, invalid_model_response: 502 });
+      content_rejected: 422, provider_busy: 429, provider_rejected: 502, invalid_model_response: 502,
+      provider_credit_exhausted: 429, provider_limit_reached: 429, provider_throttled: 429 });
   });
 });

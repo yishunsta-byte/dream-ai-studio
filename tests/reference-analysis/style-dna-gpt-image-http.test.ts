@@ -292,7 +292,7 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     const busy = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));
     const first = await harness(owner, record, busy).post(v7());
     expect(first.status).toBe(429);
-    expect(await first.json()).toMatchObject({ code: "provider_busy" });
+    expect(await first.json()).toMatchObject({ code: "provider_throttled" });
     const lostRequest = v7();
     const lost = vi.fn<typeof fetch>(async () => { throw new TypeError("socket hang up"); });
     const api = harness(owner, record, lost);
@@ -305,6 +305,28 @@ describe.skipIf(!bin)("GPT Image 2.6 HTTP handlers with an isolated PostgreSQL 1
     expect(await again.json()).toEqual({ code: "generation_in_progress", requestId: lostRequest, model: "gpt-image-2.6" });
     expect(lost).toHaveBeenCalledTimes(1);
     expect((await admin!.query("SELECT count(*)::int AS n FROM dream_style_dna.originals WHERE owner_id=$1", [owner])).rows[0].n).toBe(0);
+  });
+
+  it("크레딧 소진·한도 429는 분류 코드만 돌려주고(원문·키 없음) 같은 요청 ID는 같은 답, 새 요청은 막지 않는다", async () => {
+    for (const [providerCode, code] of [["credit_balance_exhausted", "provider_credit_exhausted"],
+      ["project_spend_limit_exceeded", "provider_limit_reached"]] as const) {
+      const owner = randomUUID(), record = v7(), requestId = v7();
+      await seed(owner, record);
+      const send = vi.fn<typeof fetch>(async () => Response.json(
+        { error: { code: providerCode, type: "insufficient_quota", message: "You have no credits. org-SECRET123" } }, { status: 429 }));
+      const api = harness(owner, record, send);
+      const first = await api.post(requestId);
+      expect(first.status).toBe(429);
+      const body = await first.text();
+      expect(JSON.parse(body)).toMatchObject({ code });
+      expect(body).not.toMatch(/org-SECRET123|no credits|insufficient_quota|sk-/);
+      const same = await api.post(requestId);
+      expect(same.status).toBe(429);
+      expect(await same.json()).toMatchObject({ code });
+      expect(send).toHaveBeenCalledTimes(1);
+      await api.post(v7());
+      expect(send).toHaveBeenCalledTimes(2);
+    }
   });
 
   it("공급자가 처리 뒤 5xx를 돌려주면 예약을 막아 두고 같은 기록의 새 요청도 다시 보내지 않는다", async () => {

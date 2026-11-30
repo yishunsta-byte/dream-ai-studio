@@ -64,6 +64,9 @@ const generationMessages: Partial<Record<StyleDnaCode, string>> = {
   content_rejected: "{name}이 프롬프트나 결과를 콘텐츠 정책으로 거절했어요. 프롬프트를 바꿔 새로 실행해 주세요. 이전 결과는 그대로예요.",
   provider_busy: "{name} 요청이 많아 거절됐어요. 잠시 뒤 '공정 시작'을 다시 눌러 주세요. 이전 결과는 그대로예요.",
   provider_rejected: "{name}이 요청을 거절했어요. 키 상태와 계정을 확인해 주세요. 이전 결과는 그대로예요.",
+  provider_credit_exhausted: "{name} 계정의 선불 크레딧이 모두 소진돼 거절됐어요. 공급자 결제 설정에서 크레딧을 충전하기 전에는 다시 눌러도 같은 결과예요. 이전 결과는 그대로예요.",
+  provider_limit_reached: "{name} 계정의 조직 또는 프로젝트 사용 한도에 닿아 거절됐어요. 공급자 설정에서 한도를 늘리거나 월 한도가 초기화된 뒤 다시 눌러 주세요. 이전 결과는 그대로예요.",
+  provider_throttled: "{name}이 요청을 받지 않았어요(429). 일시적인 요청 제한일 수도, 계정 크레딧이나 한도 문제일 수도 있어요. 잠시 뒤 다시 눌러 보고, 계속되면 공급자 계정의 결제·한도를 확인해 주세요. 이전 결과는 그대로예요.",
   invalid_model_response: "{name} 응답이 규격과 달라 저장하지 않았어요. 요금이 청구됐을 수 있어요(청구 확인 필요). 이전 결과는 그대로예요.",
   not_configured: "{name} 생성 키가 준비되지 않았어요. 설정을 다시 읽었어요.",
   stale_credential: "{name} 키 등록 버전이 바뀌었어요. 최신 설정을 다시 읽었으니 다시 실행해 주세요.",
@@ -110,6 +113,9 @@ const messages: Record<StyleDnaCode, string> = {
   content_rejected: "공급자가 콘텐츠 정책으로 거절했어요. 프롬프트를 바꿔 새로 실행해 주세요.",
   provider_busy: "공급자 요청이 많아 거절됐어요. 잠시 뒤 다시 실행해 주세요.",
   provider_rejected: "공급자가 요청을 거절했어요. 키 상태와 계정을 확인해 주세요.",
+  provider_credit_exhausted: "공급자 계정의 선불 크레딧이 소진돼 거절됐어요. 크레딧을 충전한 뒤 다시 실행해 주세요.",
+  provider_limit_reached: "공급자 계정의 조직 또는 프로젝트 사용 한도에 닿아 거절됐어요. 한도를 늘리거나 초기화된 뒤 다시 실행해 주세요.",
+  provider_throttled: "공급자가 요청을 받지 않았어요(429). 요청 제한이나 계정 크레딧·한도 문제일 수 있어요. 잠시 뒤 다시 실행하고, 계속되면 계정 상태를 확인해 주세요.",
   invalid_model_response: "공급자 응답이 규격과 달라 저장하지 않았어요. 요금이 청구됐을 수 있어요(청구 확인 필요).",
 };
 type Notice = { tone: "status" | "alert"; text: string; login?: boolean; retry?: boolean };
