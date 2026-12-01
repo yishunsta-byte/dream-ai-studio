@@ -19,12 +19,18 @@ const flux = styleDnaGeneratedModels["flux-2-pro"];
 const gptImage = styleDnaUsageGeneratedModels["gpt-image-2.6"];
 const info = {
   byteplus: { name: seedream.providerLabel, model: `${seedream.label}(${seedream.vendor}) · ${seedream.modelId}`, size: seedream.size.replace("x", "×"),
-    // 저장소에서 근거가 확인된 Seedream 5.5 문서(style-dna-seedream-provider.ts 주석과 같은 출처). 키 발급 화면 주소는 확인 전이라 넣지 않는다.
+    // 저장소에서 근거가 확인된 Seedream 5.5 문서(style-dna-seedream-provider.ts 주석과 같은 출처).
+    // 키 발급·모델 활성화 주소는 BytePlus 공식 Quick start(docs.byteplus.com/en/docs/modelark/quick-start, 2026-12-01 열람)의 링크 그대로다.
+    // 어댑터 주소(ark.ap-southeast.bytepluses.com)와 같은 ap-southeast-1 리전이다.
     docs: "https://docs.byteplus.com/en/docs/ModelArk/seedream-5-5", docsLabel: seedream.label, modelName: seedream.label, usage: "이미지 분석기 결과 테스트의 Seedream 5.5 시험 이미지 생성",
-    issuer: "BytePlus ModelArk" },
-  // FLUX.2 pro: 공급자 어댑터(style-dna-flux-provider.ts)의 공식 주소와 같은 BFL 문서. 키 발급 화면 주소는 확인 전이라 넣지 않는다.
+    issuer: "BytePlus ModelArk", keyUrl: "https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey", keyLabel: "BytePlus API 키 발급",
+    note: "ap-southeast-1 리전의 ModelArk API 키를 넣어 주세요. 생성하려면 ModelArk 모델 활성화에서 Seedream 5.5도 켜 두어야 해요." },
+  // FLUX.2 pro: 공급자 어댑터(style-dna-flux-provider.ts)의 공식 주소와 같은 BFL 문서.
+  // 키 발급·크레딧은 BFL 공식 Get started·Organizations & Projects 문서(docs.bfl.ml, 2026-12-01 열람): dashboard.bfl.ai의 프로젝트에서 bfl_ 키, 크레딧은 조직에 먼저 충전.
   bfl: { name: flux.providerLabel, model: `${flux.label}(${flux.vendor}) · ${flux.modelId}`, size: flux.size.replace("x", "×"),
-    docs: "https://docs.bfl.ai/", docsLabel: flux.label, modelName: flux.label, usage: "이미지 분석기 결과 테스트의 FLUX.2 pro 시험 이미지 생성", issuer: "Black Forest Labs" },
+    docs: "https://docs.bfl.ai/", docsLabel: flux.label, modelName: flux.label, usage: "이미지 분석기 결과 테스트의 FLUX.2 pro 시험 이미지 생성", issuer: "Black Forest Labs",
+    keyUrl: "https://dashboard.bfl.ai/", keyLabel: "BFL 대시보드에서 API 키 발급",
+    note: "BFL 대시보드의 프로젝트에서 bfl_로 시작하는 키를 만들어 넣어 주세요. 생성하려면 조직에 크레딧을 먼저 충전해야 해요." },
   // GPT Image 2.6 sunburst: 키 발급은 분석 엔진 OpenAI 카드와 같은 공식 주소. 분석 엔진 OpenAI 키와 별개로 등록·버전 관리한다(같은 키 값을 넣어도 된다).
   openai: { name: gptImage.providerLabel, model: `${gptImage.label}(${gptImage.vendor}) · ${gptImage.modelId}`, size: gptImage.size.replace("x", "×"),
     docs: "https://platform.openai.com/api-keys", docsLabel: "OpenAI API 키 발급", modelName: `${gptImage.label} · sunburst`, usage: "이미지 분석기 결과 테스트의 GPT Image 2.6 시험 이미지 생성",
@@ -59,6 +65,7 @@ function GenerationHeader({ provider }: { provider: StyleDnaGenerationProvider }
     <p className={styles.help}>{item.usage}</p>
     {"note" in item && <p className={styles.help}>{item.note}</p>}
     <a className={styles.link} href={item.docs} target="_blank" rel="noreferrer">{provider === "openai" ? item.docsLabel : `${item.docsLabel} 공식 문서`} ↗</a>
+    {"keyUrl" in item && <a className={styles.link} href={item.keyUrl} target="_blank" rel="noreferrer">{item.keyLabel} ↗</a>}
   </div>;
 }
 

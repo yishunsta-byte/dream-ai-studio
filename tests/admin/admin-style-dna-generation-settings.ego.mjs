@@ -129,6 +129,11 @@ try {
     assert.deepEqual([v.heading, v.badge, v.password, v.notice], ["BytePlus ModelArk 생성 키", "등록 안 됨", 1, ""]);
     assert.match(v.model ?? "", /^Seedream 5\.5\(ByteDance\) · dola-seedream-5-5-261028 · 1024×1024 고정이에요/);
     assert.deepEqual(v.engines, { openai: "등록됨", anthropic: "등록 안 됨" }, "분석 엔진 카드 유지");
+    // 키 발급 링크·준비 안내(BytePlus 공식 Quick start의 링크 그대로, 새 창)
+    const bp = await page.evaluate((CARD) => { const head = eval(CARD).querySelector("[data-provider-heading]");
+      const link = head?.querySelector("a[href='https://ai.byteplus.com/ark/region:ap-southeast-1/apiKey']");
+      return { key: link?.textContent ?? null, target: link?.getAttribute("target") ?? null, note: [...(head?.querySelectorAll("p") ?? [])].some((p) => /ap-southeast-1 리전의 ModelArk API 키.*모델 활성화에서 Seedream 5\.5/.test(p.textContent)) }; }, CARD);
+    assert.deepEqual(bp, { key: "BytePlus API 키 발급 ↗", target: "_blank", note: true });
     assert.equal(await page.evaluate(() => !!document.querySelector("[data-provider-heading] h4") && [...document.querySelectorAll("h4")].some((h) => h.textContent === "Gemini 키·모델")), true, "Gemini 카드 유지");
     const order = await page.evaluate(() => { const h = [...document.querySelectorAll("h3")].map((node) => node.textContent);
       const card = document.querySelector("[data-kind='generation']"); const section = card.closest("section"); return [section.querySelector("h3").textContent, h.indexOf("AI 분석 엔진") < h.indexOf("이미지·음악·영상 생성 API")]; });
@@ -282,6 +287,8 @@ try {
     const BFL = `document.querySelector("[data-kind='generation'][data-provider='bfl']")`;
     const bflView = () => page.evaluate((BFL) => { const card = eval(BFL); return {
       heading: card.querySelector("h4")?.textContent, docs: card.querySelector("a[href^='https://docs.bfl.ai']")?.getAttribute("href") ?? null,
+      key: card.querySelector("[data-provider-heading] a[href='https://dashboard.bfl.ai/']")?.textContent ?? null,
+      note: [...card.querySelectorAll("[data-provider-heading] p")].some((p) => /bfl_로 시작하는 키.*크레딧을 먼저 충전/.test(p.textContent)),
       badge: card.querySelector("[aria-label='Black Forest Labs 등록 상태']")?.textContent ?? null,
       notice: card.querySelector("[role=status][tabindex='-1']")?.textContent ?? null,
       model: card.querySelector("form [data-form-part='models'] p")?.textContent ?? null,
@@ -292,6 +299,7 @@ try {
     let b = await bflView();
     assert.deepEqual(b.cards, ["byteplus", "bfl"]);
     assert.deepEqual([b.heading, b.docs, b.badge, b.byteplus], ["Black Forest Labs 생성 키", "https://docs.bfl.ai/", "등록 안 됨", "등록 안 됨"]);
+    assert.deepEqual([b.key, b.note], ["BFL 대시보드에서 API 키 발급 ↗", true]);
     assert.equal(b.overflow, 0, "두 카드 가로 넘침 0");
     const bflSubmit = () => mark(`(${BFL}).querySelector("form button[type=submit]")`);
     const bflType = (value) => page.evaluate(([BFL, value]) => {
