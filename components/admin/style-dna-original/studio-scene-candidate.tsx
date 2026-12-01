@@ -94,8 +94,9 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
     const ticket = ++scenesTicket.current;
     setScenesReloading(true);
     const reply = await read(scenesApiPath(project));
-    setScenesReloading(false);
+    // 프로젝트를 바꾸면 그쪽 번호표가 앞서므로, 늦게 온 이 응답은 '읽는 중' 표시도 건드리지 않는다(Tester msg_661f101ebb8e).
     if (ticket !== scenesTicket.current) return;
+    setScenesReloading(false);
     sceneFocus.current = true;
     setScenes(scenesOf(reply, project));
   }
@@ -109,6 +110,8 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   const loadScenes = (project: string) => {
     // 새 요청마다 번호를 올려, 먼저 보낸 다른 프로젝트의 늦은 응답이 지금 고른 프로젝트 화면을 덮지 못하게 한다.
     const ticket = ++scenesTicket.current;
+    // 다른 프로젝트의 다시 불러오기가 아직 안 끝났어도 새 프로젝트는 '읽는 중'이 아닌 상태로 시작한다.
+    setScenesReloading(false); sceneFocus.current = false;
     setScenes(null); setSceneId(""); setAgree(false);
     if (!project) return;
     read(scenesApiPath(project)).then(reply => { if (ticket === scenesTicket.current) setScenes(scenesOf(reply, project)); });
