@@ -62,6 +62,7 @@ const wrapper = String.raw`(() => {
       // 목록 실패 흉내: "503"은 바로 503, "hold503"은 releaseProjects()를 부를 때까지 붙잡았다가 503(다시 불러오기 중 중복 누름 확인용)
       const fault = S.projectsQueue.shift();
       if (fault === "hold503") await new Promise((resolve) => { S.releaseProjects = resolve; });
+      if (fault === "401") return json({ error: "로그인이 필요해요." }, 401);
       if (fault) return json({ error: "프로젝트를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.", code: "PROJECT_READ_UNAVAILABLE" }, 503);
       return json([{ id: P1, title: "봄 신상 쇼핑 쇼츠", menuId: "shopping-shorts", menuLabel: "쇼핑 쇼츠" },
         { id: P2, title: "마감된 주제 쇼츠", menuId: "topic-shorts", menuLabel: "주제 쇼츠" }, { id: P3, title: "가을 주제 쇼츠", menuId: "topic-shorts", menuLabel: "주제 쇼츠" }, { id: "legacy-blog-1", title: "블로그 글", menuId: "blog", menuLabel: "블로그" }], 200);
@@ -198,6 +199,21 @@ try {
     assert.deepEqual((await panel()).projects.slice(0, 2), ["프로젝트를 고르세요", "봄 신상 쇼핑 쇼츠 · 쇼핑 쇼츠"]);
     await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
     await until((PANEL) => !eval(PANEL), "panel closed", PANEL);
+
+    console.log("STEP 0b 503 뒤 다시 불러오기에서 401: 로그인 안내에 초점(패널 안), POST 0 " + width);
+    await page.evaluate(() => { window.__scene.projectsQueue = ["503", "401"]; });
+    const g1 = await gets();
+    await press("장면 후보로 등록", TS);
+    await until(([PANEL, RETRY]) => !!eval(PANEL) && !!eval(RETRY), "retry button 0b", [PANEL, RETRY]);
+    await press("프로젝트 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /로그인이 끝났어요\. 다시 로그인해 주세요\./.test(eval(PANEL).innerText), "login after retry", PANEL);
+    await settle(200);
+    const lf = await page.evaluate((PANEL) => { const a = document.activeElement; return { inPanel: eval(PANEL).contains(a), text: a?.textContent.trim() ?? "", role: a?.getAttribute("role") ?? null }; }, PANEL);
+    assert.deepEqual(lf, { inPanel: true, text: "로그인이 끝났어요. 다시 로그인해 주세요.", role: "alert" }, "401이면 로그인 안내에 초점");
+    assert.equal(await page.evaluate((RETRY) => !eval(RETRY), RETRY), true, "401이면 다시 불러오기 단추 없음");
+    assert.deepEqual([await gets(), await posts()], [g1 + 2, []], "목록 GET 2회, 등록 POST 0");
+    await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
+    await until((PANEL) => !eval(PANEL), "panel closed 0b", PANEL);
 
     console.log("STEP 1 단추는 패널만 연다 " + width);
     await press("장면 후보로 등록", TS);

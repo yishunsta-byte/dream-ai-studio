@@ -41,6 +41,7 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   const [projectsReloading, setProjectsReloading] = useState(false);
   const projectField = useRef<HTMLSelectElement>(null);
   const projectRetry = useRef<HTMLButtonElement>(null);
+  const projectLogin = useRef<HTMLParagraphElement>(null);
   const projectFocus = useRef(false);
   // 결과를 모르는 요청을 되살리면 그 프로젝트·장면도 같이 되살린다(확인 뒤 같은 자리에서 이어 고를 수 있게)
   const [projectId, setProjectId] = useState(pending?.body.projectId ?? "");
@@ -72,11 +73,12 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
     setProjects(classifyProjects(reply.status, reply.body));
     setProjectsReloading(false);
   }
-  // 다시 읽기가 끝난 뒤: 목록을 받았으면 프로젝트 칸으로, 또 실패했으면 다시 불러오기 단추에 초점을 둔다.
+  // 다시 읽기가 끝난 뒤: 목록을 받았으면 프로젝트 칸으로, 또 실패했으면 다시 불러오기 단추에, 로그인이 끝났으면(401) 그 안내에 초점을 둔다
+  // (단추가 사라져 초점이 패널 밖으로 빠지지 않게, Design msg_f45c7d9d3b90).
   useEffect(() => {
     if (!projectFocus.current || projectsReloading || projects === null) return;
     projectFocus.current = false;
-    (projects.kind === "ok" ? projectField.current : projects.kind === "failed" ? projectRetry.current : null)?.focus();
+    (projects.kind === "ok" ? projectField.current : projects.kind === "failed" ? projectRetry.current : projectLogin.current)?.focus();
   }, [projects, projectsReloading]);
   const loadScenes = (project: string) => {
     // 새 요청마다 번호를 올려, 먼저 보낸 다른 프로젝트의 늦은 응답이 지금 고른 프로젝트 화면을 덮지 못하게 한다.
@@ -147,7 +149,7 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
             <option value="">{projects === null ? "불러오는 중…" : projects.kind !== "ok" ? "목록을 읽지 못했어요" : projects.projects.length ? "프로젝트를 고르세요" : "장면 제작 프로젝트가 없어요"}</option>
             {projects?.kind === "ok" && projects.projects.map(item => <option key={item.id} value={item.id}>{item.title}{item.menuLabel ? ` · ${item.menuLabel}` : ""}</option>)}
           </select></label>
-        {projects?.kind === "login" && <p className={t.error} role="alert">로그인이 끝났어요. 다시 로그인해 주세요.</p>}
+        {projects?.kind === "login" && <p ref={projectLogin} tabIndex={-1} className={t.error} role="alert">로그인이 끝났어요. 다시 로그인해 주세요.</p>}
         {projects?.kind === "failed" && <>
           <p className={t.error} role="alert">{projectsReloading ? "프로젝트 목록을 다시 불러오고 있어요…" : "프로젝트 목록을 불러오지 못했어요. 잠시 뒤 다시 불러와 주세요."}</p>
           <button ref={projectRetry} type="button" className={r.ghost} aria-disabled={projectsReloading} aria-busy={projectsReloading} onClick={() => void reloadProjects()}>
