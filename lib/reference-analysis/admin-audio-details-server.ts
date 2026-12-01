@@ -7,7 +7,7 @@ import {
   expandedMusicModelSchema, expandedSpeechModelSchema,
   type AudioMeasurement, type DetailedAudioFailure, type DetailedAudioResponse,
 } from "./admin-audio-details-contract";
-import { requestAudioReport, type AdminAudioSource } from "./admin-audio-gemini";
+import { audioResponseRejected, requestAudioReport, type AdminAudioSource } from "./admin-audio-gemini";
 import { withAudioInstructions, type AudioInstructions } from "./admin-audio-upload-contract";
 import type { GeminiSettings } from "./analysis-gemini-settings";
 
@@ -85,7 +85,11 @@ export async function analyzeDetailedAudio(input: { requestedMode: AdminAudioMod
       maxOutputTokens, signal, send, detailedAudioResponseLimit);
     if ("reason" in reply) return unavailable(reply.reason);
     const { segments, additionalFindings, ...report } = reply.data;
-    if ((!segments && !hasFinding(report)) || JSON.stringify({ ...report, segments }).includes(settings.key)) return unavailable("invalid_response");
+    const insufficient = !segments && !hasFinding(report);
+    if (insufficient || JSON.stringify({ ...report, segments }).includes(settings.key)) {
+      if ("fileUri" in audio) audioResponseRejected(insufficient ? "findings" : "credential");
+      return unavailable("invalid_response");
+    }
     return { ...base, kind, status: "partial", report: { ...report, ...safeAdditionalFindings(additionalFindings, settings.key),
       transcription: segments ? sampleTranscription(segments, measurement) : { status: "unavailable", reason: "no_reported_segments" } } };
   }
@@ -96,8 +100,11 @@ export async function analyzeDetailedAudio(input: { requestedMode: AdminAudioMod
   if ("reason" in reply) return unavailable(reply.reason);
   const { additionalFindings, ...report } = reply.data;
   const { lyrics, ...core } = report;
-  if ((lyrics.status === "undetermined" && !hasFinding(core)) ||
-      JSON.stringify(report).includes(settings.key)) return unavailable("invalid_response");
+  const insufficient = lyrics.status === "undetermined" && !hasFinding(core);
+  if (insufficient || JSON.stringify(report).includes(settings.key)) {
+    if ("fileUri" in audio) audioResponseRejected(insufficient ? "findings" : "credential");
+    return unavailable("invalid_response");
+  }
   const fields = [report.genre, report.instruments, report.tempoBpm, report.structure, report.sunoPrompt, report.mood,
     report.rhythm?.timeSignature, report.rhythm?.feel, report.harmony?.key, report.harmony?.scale,
     report.harmony?.chordProgression, report.stems?.vocals, report.stems?.bass, report.stems?.drums, report.stems?.others,

@@ -16,7 +16,15 @@ const providerEnvelope = z.object({
     content: z.object({ parts: z.array(z.object({ text: z.string(), thought: z.boolean().optional() })).min(1) }),
   })).length(1),
 });
+const finishReasonSchema = z.enum(["STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "OTHER"]);
+const providerFinish = z.object({ candidates: z.tuple([z.object({ finishReason: finishReasonSchema })]) });
+type AudioFinishReason = z.infer<typeof finishReasonSchema>;
 type AudioProviderFailure = "provider_error" | "invalid_response" | "timed_out";
+type AudioResponseStage = "empty_body" | "envelope_json" | "envelope" | "result_json" | "result_schema" | "findings" | "credential";
+
+export function audioResponseRejected(stage: AudioResponseStage, finishReason?: AudioFinishReason) {
+  console.warn("admin_audio_file_response_rejected", { stage, ...(finishReason && { finishReason }) });
+}
 
 export async function requestAudioReport<Schema extends z.ZodType>(
   { key, model }: GeminiSettings, audio: AdminAudioSource, schema: Schema,
@@ -38,11 +46,27 @@ export async function requestAudioReport<Schema extends z.ZodType>(
     if (!reply.ok) { void reply.body?.cancel().catch(() => undefined); return { reason: "provider_error" }; }
     raw = await readBounded(reply.body, responseLimit, signal);
   } catch { return { reason: signal.aborted ? "timed_out" : "provider_error" }; }
-  if (!raw) return { reason: "invalid_response" };
+  const invalid = (stage: AudioResponseStage, finishReason?: AudioFinishReason) => {
+    if ("fileUri" in audio) audioResponseRejected(stage, finishReason);
+    return { reason: "invalid_response" as const };
+  };
+  if (!raw) return invalid("empty_body");
+  if (raw.length === 0) return signal.aborted ? { reason: "timed_out" } : invalid("empty_body");
+  let stage: AudioResponseStage = "envelope_json";
   try {
-    const parsed = providerEnvelope.parse(JSON.parse(raw.toString("utf8")));
-    const data = schema.parse(JSON.parse(parsed.candidates[0].content.parts.filter(part => !part.thought).map(part => part.text).join("")));
+    const envelope: unknown = JSON.parse(raw.toString("utf8"));
+    const parsedResult = providerEnvelope.safeParse(envelope);
+    if (!parsedResult.success) {
+      if (signal.aborted) return { reason: "timed_out" };
+      const finish = providerFinish.safeParse(envelope);
+      return invalid("envelope", finish.success ? finish.data.candidates[0].finishReason : undefined);
+    }
+    const parsed = parsedResult.data;
+    stage = "result_json";
+    const report: unknown = JSON.parse(parsed.candidates[0].content.parts.filter(part => !part.thought).map(part => part.text).join(""));
+    stage = "result_schema";
+    const data = schema.parse(report);
     const version = musicModelVersionSchema.safeParse(parsed.modelVersion);
     return { data, ...(version.success && !version.data.includes(key) && { modelVersion: version.data }) };
-  } catch { return { reason: signal.aborted ? "timed_out" : "invalid_response" }; }
+  } catch { return signal.aborted ? { reason: "timed_out" } : invalid(stage); }
 }

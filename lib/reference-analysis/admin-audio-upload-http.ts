@@ -5,7 +5,7 @@ import { readLimitedText, rejectForeignWrite } from "../public-showcase/admin-pu
 import { analyzeAdminAudio } from "./admin-audio-analysis-server";
 import { ADMIN_AUDIO_REPORT_PROFILE_HEADER, EXPANDED_AUDIO_REPORT_PROFILE } from "./admin-audio-details-contract";
 import { detailedAudioDeadlineMs } from "./admin-audio-details-server";
-import { audioProviderDeadlineMs } from "./admin-audio-gemini";
+import { audioProviderDeadlineMs, audioResponseRejected } from "./admin-audio-gemini";
 import { audioJson, createAdminAudioAccess, readBounded, type AdminAudioAccessOptions } from "./admin-audio-http";
 import { adminAudioChunkBytes, adminAudioUploadLimit, audioUploadCommand, audioUploadId, audioUploadStart, type AudioUploadAnalysis } from "./admin-audio-upload-contract";
 import { AudioUploadError, withVerifiedAudio } from "./admin-audio-media";
@@ -119,6 +119,7 @@ export function createAdminAudioUploadHttp({ authenticate, env = process.env, st
         return result;
       });
       if (JSON.stringify(report).includes(settings.key)) {
+        audioResponseRejected("credential");
         outcome = { code: "invalid_response" };
         failureStatus = 502;
       } else if (report.status === "unavailable" && report.reason !== "undetermined") {

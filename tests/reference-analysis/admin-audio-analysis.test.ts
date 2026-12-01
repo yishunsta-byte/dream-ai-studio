@@ -3,8 +3,10 @@ import {
   ADMIN_AUDIO_ANALYSIS_URI, ADMIN_AUDIO_MODE_HEADER, adminAudioResponseSchema,
 } from "@/lib/reference-analysis/admin-audio-contract";
 import { createAdminAudioAnalysisPost } from "@/lib/reference-analysis/admin-audio-analysis-server";
+import { requestAudioReport } from "@/lib/reference-analysis/admin-audio-gemini";
 import { audioUploadStart, adminAudioUploadLimit } from "@/lib/reference-analysis/admin-audio-upload-contract";
 import { MUSIC_EXTERNAL_CONSENT_HEADER, MUSIC_MODEL_VERSION_HEADER } from "@/lib/reference-analysis/music-semantic-contract";
+import { z } from "zod";
 
 vi.mock("server-only", () => ({}));
 
@@ -44,6 +46,34 @@ async function result(response: Response) {
   expect(response.headers.get("cache-control")).toBe("no-store");
   return adminAudioResponseSchema.parse(await response.json());
 }
+
+describe("protected audio response failure diagnostics", () => {
+  const settings = { key: "private-test-key", model: "gemini-audio-test" };
+  const file = { fileUri: "https://example.invalid/private-file", mime: "audio/wav" };
+  const schema = z.object({ report: z.string() });
+  const candidate = (finishReason: string, text: string) =>
+    Response.json({ candidates: [{ finishReason, content: { parts: [{ text }] } }] });
+
+  it.each([
+    ["empty_body", () => new Response(null), {}],
+    ["envelope_json", () => new Response("private unstructured body"), {}],
+    ["envelope", () => candidate("MAX_TOKENS", "private text"), { finishReason: "MAX_TOKENS" }],
+    ["envelope", () => candidate("private-unknown-reason", "private text"), {}],
+    ["result_json", () => candidate("STOP", "private malformed text"), {}],
+    ["result_schema", () => candidate("STOP", '{"report":["private value"]}'), {}],
+  ] as const)("keeps invalid_response and records only fixed details for %s", async (stage, response, details) => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const send = vi.fn<typeof fetch>().mockResolvedValueOnce(response());
+      await expect(requestAudioReport(settings, file, schema, "private test guidance", 100,
+        new AbortController().signal, send)).resolves.toEqual({ reason: "invalid_response" });
+      expect(warning.mock.calls).toEqual([["admin_audio_file_response_rejected", { stage, ...details }]]);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+});
 
 describe("versioned administrator audio analysis", () => {
   it("skips detection for explicit speech and music and keeps unknown speech details null", async () => {
