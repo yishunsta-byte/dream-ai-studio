@@ -35,6 +35,13 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   const id = useId();
   const [pending, setPending] = useState<PendingCandidate | null>(() => typeof window === "undefined" ? null : readPendingCandidate(recordId, testId));
   const [projects, setProjects] = useState<ProjectsRead | null>(null);
+  // 프로젝트 목록 다시 불러오기(Design msg_0693465f773d): 503·연결 실패 때만 단추를 보이고, 읽는 동안에는 눌러도 무시한다(초점 유지).
+  // 처음 읽기와 다시 읽기는 같은 번호표를 써서, 늦게 온 응답이 최신 결과를 덮지 못하게 한다. 목록 GET만 하고 등록 상태는 건드리지 않는다.
+  const projectsTicket = useRef(0);
+  const [projectsReloading, setProjectsReloading] = useState(false);
+  const projectField = useRef<HTMLSelectElement>(null);
+  const projectRetry = useRef<HTMLButtonElement>(null);
+  const projectFocus = useRef(false);
   // 결과를 모르는 요청을 되살리면 그 프로젝트·장면도 같이 되살린다(확인 뒤 같은 자리에서 이어 고를 수 있게)
   const [projectId, setProjectId] = useState(pending?.body.projectId ?? "");
   const [scenes, setScenes] = useState<ScenesRead | null>(null);
@@ -49,11 +56,28 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
 
   useEffect(() => {
     let live = true;
-    read(projectsPath).then(reply => { if (live) setProjects(classifyProjects(reply.status, reply.body)); });
+    const ticket = ++projectsTicket.current;
+    read(projectsPath).then(reply => { if (live && ticket === projectsTicket.current) setProjects(classifyProjects(reply.status, reply.body)); });
     const held = readPendingCandidate(recordId, testId)?.body.projectId;
     if (held) { const ticket = ++scenesTicket.current; read(scenesApiPath(held)).then(reply => { if (live && ticket === scenesTicket.current) setScenes(scenesOf(reply, held)); }); }
     return () => { live = false; };
   }, [recordId, testId]);
+  async function reloadProjects() {
+    if (projectsReloading) return;
+    const ticket = ++projectsTicket.current;
+    setProjectsReloading(true);
+    const reply = await read(projectsPath);
+    if (ticket !== projectsTicket.current) return;
+    projectFocus.current = true;
+    setProjects(classifyProjects(reply.status, reply.body));
+    setProjectsReloading(false);
+  }
+  // 다시 읽기가 끝난 뒤: 목록을 받았으면 프로젝트 칸으로, 또 실패했으면 다시 불러오기 단추에 초점을 둔다.
+  useEffect(() => {
+    if (!projectFocus.current || projectsReloading || projects === null) return;
+    projectFocus.current = false;
+    (projects.kind === "ok" ? projectField.current : projects.kind === "failed" ? projectRetry.current : null)?.focus();
+  }, [projects, projectsReloading]);
   const loadScenes = (project: string) => {
     // 새 요청마다 번호를 올려, 먼저 보낸 다른 프로젝트의 늦은 응답이 지금 고른 프로젝트 화면을 덮지 못하게 한다.
     const ticket = ++scenesTicket.current;
@@ -119,11 +143,16 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
 
       {pending ? <p className={t.matchNote}>결과를 모르는 요청: {pending.projectTitle || "프로젝트"} · {pending.sceneLabel}. 확인될 때까지 다른 장면이나 새 등록은 잠가 두었어요.</p> : <>
         <label className={t.field}><span>프로젝트</span>
-          <select value={projectId} disabled={locked || projects?.kind !== "ok"} onChange={event => { setProjectId(event.target.value); setDone(null); setNotice(null); loadScenes(event.target.value); }}>
+          <select ref={projectField} value={projectId} disabled={locked || projects?.kind !== "ok"} onChange={event => { setProjectId(event.target.value); setDone(null); setNotice(null); loadScenes(event.target.value); }}>
             <option value="">{projects === null ? "불러오는 중…" : projects.kind !== "ok" ? "목록을 읽지 못했어요" : projects.projects.length ? "프로젝트를 고르세요" : "장면 제작 프로젝트가 없어요"}</option>
             {projects?.kind === "ok" && projects.projects.map(item => <option key={item.id} value={item.id}>{item.title}{item.menuLabel ? ` · ${item.menuLabel}` : ""}</option>)}
           </select></label>
         {projects?.kind === "login" && <p className={t.error} role="alert">로그인이 끝났어요. 다시 로그인해 주세요.</p>}
+        {projects?.kind === "failed" && <>
+          <p className={t.error} role="alert">{projectsReloading ? "프로젝트 목록을 다시 불러오고 있어요…" : "프로젝트 목록을 불러오지 못했어요. 잠시 뒤 다시 불러와 주세요."}</p>
+          <button ref={projectRetry} type="button" className={r.ghost} aria-disabled={projectsReloading} aria-busy={projectsReloading} onClick={() => void reloadProjects()}>
+            {projectsReloading && <Loader2 size={14} className={r.spin} aria-hidden />}프로젝트 목록 다시 불러오기</button>
+        </>}
         {projects?.kind === "ok" && projects.projects.length === 0 && <p className={t.matchNote}>쇼핑 쇼츠·주제 쇼츠처럼 장면 제작을 쓰는 프로젝트만 고를 수 있어요.</p>}
         {projectId && <label className={t.field}><span>장면</span>
           <select value={sceneId} disabled={locked || !view || !open} onChange={event => { setSceneId(event.target.value); setDone(null); }}>

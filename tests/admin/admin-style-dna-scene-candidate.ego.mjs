@@ -44,7 +44,7 @@ const P3 = "0190c0c0-0000-7000-8000-0000000000a3", S3 = "0190c0c0-0000-7000-8000
 const wrapper = String.raw`(() => {
   const P1 = ${JSON.stringify(P1)}, P2 = ${JSON.stringify(P2)}, S1 = ${JSON.stringify(S1)}, S2 = ${JSON.stringify(S2)};
   const P3 = ${JSON.stringify(P3)}, S3 = ${JSON.stringify(S3)};
-  const S = window.__scene = { queue: [], log: [], rev: { [P1]: 4, [P2]: 2, [P3]: 7 }, done: {}, pairs: {}, versions: { [S1]: 1, [S2]: 0, [S3]: 0 }, hold: {}, release: {} };
+  const S = window.__scene = { projectsQueue: [], releaseProjects: null, queue: [], log: [], rev: { [P1]: 4, [P2]: 2, [P3]: 7 }, done: {}, pairs: {}, versions: { [S1]: 1, [S2]: 0, [S3]: 0 }, hold: {}, release: {} };
   const json = (value, status) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
   const plan = "0190c0c0-0000-7000-8000-0000000000e1";
   const version = (n, scene) => ({ id: "0190c0c0-0000-7000-8000-000000" + scene.slice(-2) + "0" + String(n).padStart(3, "0"), version: n, kind: "image", status: "succeeded",
@@ -59,6 +59,10 @@ const wrapper = String.raw`(() => {
     const method = (init.method ?? "GET").toUpperCase();
     if (url.pathname === "/api/projects" && method === "GET") {
       S.log.push({ method, path: url.pathname });
+      // 목록 실패 흉내: "503"은 바로 503, "hold503"은 releaseProjects()를 부를 때까지 붙잡았다가 503(다시 불러오기 중 중복 누름 확인용)
+      const fault = S.projectsQueue.shift();
+      if (fault === "hold503") await new Promise((resolve) => { S.releaseProjects = resolve; });
+      if (fault) return json({ error: "프로젝트를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.", code: "PROJECT_READ_UNAVAILABLE" }, 503);
       return json([{ id: P1, title: "봄 신상 쇼핑 쇼츠", menuId: "shopping-shorts", menuLabel: "쇼핑 쇼츠" },
         { id: P2, title: "마감된 주제 쇼츠", menuId: "topic-shorts", menuLabel: "주제 쇼츠" }, { id: P3, title: "가을 주제 쇼츠", menuId: "topic-shorts", menuLabel: "주제 쇼츠" }, { id: "legacy-blog-1", title: "블로그 글", menuId: "blog", menuLabel: "블로그" }], 200);
     }
@@ -162,6 +166,38 @@ try {
     await press(RUN, FORM);
     await until((TS) => !!eval(TS).querySelector("[aria-label='색감 일치율']") && !/시험 이미지 생성 중이에요/.test(document.body.innerText), "gemini result", TS);
     const kept = await tests();
+
+    console.log("STEP 0 프로젝트 목록 503: 안내·다시 불러오기, 중복 누름 1회, 초점 " + width);
+    await page.evaluate(() => { window.__scene.projectsQueue = ["503", "hold503"]; });
+    const gets = () => page.evaluate(() => window.__scene.log.filter((row) => row.method === "GET" && row.path === "/api/projects").length);
+    const RETRY = `[...(${PANEL}).querySelectorAll("button")].find((b) => b.textContent.trim() === "프로젝트 목록 다시 불러오기")`;
+    const g0 = await gets();
+    await press("장면 후보로 등록", TS);
+    await until(([PANEL, RETRY]) => !!eval(PANEL) && !!eval(RETRY), "retry button", [PANEL, RETRY]);
+    let f = await panel();
+    assert.match(f.text, /프로젝트 목록을 불러오지 못했어요\. 잠시 뒤 다시 불러와 주세요\./);
+    assert.deepEqual([f.register, f.consent[0]], [true, true], "목록 실패: 등록·동의 잠금");
+    assert.equal(await page.evaluate((PROJECT) => eval(PROJECT).disabled, PROJECT), true, "목록 실패: 프로젝트 칸 잠금");
+    await press("프로젝트 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /다시 불러오고 있어요/.test(eval(PANEL).innerText), "reloading", PANEL);
+    assert.equal(await page.evaluate((RETRY) => eval(RETRY).getAttribute("aria-busy"), RETRY), "true");
+    // aria-disabled 단추는 ego가 초점을 주지 않아(입력 불가로 봄) 화면 안 클릭으로 두 번 더 누른다. 제품은 읽는 동안 누름을 무시해야 한다.
+    await page.evaluate((RETRY) => { eval(RETRY).click(); eval(RETRY).click(); return null; }, RETRY);
+    await settle(250);
+    assert.equal(await gets(), g0 + 2, "읽는 동안 다시 눌러도 목록 GET은 한 번");
+    await page.evaluate(() => window.__scene.releaseProjects());
+    await until((PANEL) => /불러오지 못했어요/.test(eval(PANEL).innerText), "second failure", PANEL);
+    await settle(200);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "프로젝트 목록 다시 불러오기", "또 실패하면 단추에 초점");
+    await press("프로젝트 목록 다시 불러오기", PANEL);
+    await until((PROJECT) => !eval(PROJECT).disabled, "list ok", PROJECT);
+    await settle(200);
+    assert.equal(await page.evaluate((PROJECT) => document.activeElement === eval(PROJECT), PROJECT), true, "성공하면 프로젝트 칸으로 초점");
+    assert.equal(await page.evaluate((RETRY) => !eval(RETRY), RETRY), true, "성공하면 다시 불러오기 단추 사라짐");
+    assert.deepEqual([await gets(), await posts()], [g0 + 3, []], "목록 GET 3회, 등록 POST 0");
+    assert.deepEqual((await panel()).projects.slice(0, 2), ["프로젝트를 고르세요", "봄 신상 쇼핑 쇼츠 · 쇼핑 쇼츠"]);
+    await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
+    await until((PANEL) => !eval(PANEL), "panel closed", PANEL);
 
     console.log("STEP 1 단추는 패널만 연다 " + width);
     await press("장면 후보로 등록", TS);
