@@ -44,7 +44,7 @@ const P3 = "0190c0c0-0000-7000-8000-0000000000a3", S3 = "0190c0c0-0000-7000-8000
 const wrapper = String.raw`(() => {
   const P1 = ${JSON.stringify(P1)}, P2 = ${JSON.stringify(P2)}, S1 = ${JSON.stringify(S1)}, S2 = ${JSON.stringify(S2)};
   const P3 = ${JSON.stringify(P3)}, S3 = ${JSON.stringify(S3)};
-  const S = window.__scene = { projectsQueue: [], releaseProjects: null, queue: [], log: [], rev: { [P1]: 4, [P2]: 2, [P3]: 7 }, done: {}, pairs: {}, versions: { [S1]: 1, [S2]: 0, [S3]: 0 }, hold: {}, release: {} };
+  const S = window.__scene = { scenesQueue: [], releaseScenes: null, projectsQueue: [], releaseProjects: null, queue: [], log: [], rev: { [P1]: 4, [P2]: 2, [P3]: 7 }, done: {}, pairs: {}, versions: { [S1]: 1, [S2]: 0, [S3]: 0 }, hold: {}, release: {} };
   const json = (value, status) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
   const plan = "0190c0c0-0000-7000-8000-0000000000e1";
   const version = (n, scene) => ({ id: "0190c0c0-0000-7000-8000-000000" + scene.slice(-2) + "0" + String(n).padStart(3, "0"), version: n, kind: "image", status: "succeeded",
@@ -71,6 +71,10 @@ const wrapper = String.raw`(() => {
     if (scenes && method === "GET") {
       S.log.push({ method, path: url.pathname });
       const id = scenes[1];
+      // 장면 목록 실패 흉내: "503"(unlinked)·"500"(failed)은 바로, "hold503"은 releaseScenes()까지 붙잡았다가 503
+      const sceneFault = S.scenesQueue.shift();
+      if (sceneFault === "hold503") await new Promise((resolve) => { S.releaseScenes = resolve; });
+      if (sceneFault) return json({ code: "fault" }, sceneFault === "500" ? 500 : 503);
       if (S.hold[id]) { delete S.hold[id]; await new Promise((resolve) => { S.release[id] = resolve; }); S.log.push({ method: "LATE", path: url.pathname }); }
       return json(view(id), 200);
     }
@@ -214,6 +218,55 @@ try {
     assert.deepEqual([await gets(), await posts()], [g1 + 2, []], "목록 GET 2회, 등록 POST 0");
     await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
     await until((PANEL) => !eval(PANEL), "panel closed 0b", PANEL);
+
+    console.log("STEP 0c 장면 목록 실패: 다시 불러오기, 중복 누름 1회, 초점, 프로젝트 바꾸면 늦은 응답 버림, POST 0 " + width);
+    const sceneGets = () => page.evaluate(() => window.__scene.log.filter((row) => row.method === "GET" && /\/scenes$/.test(row.path)).length);
+    const SRETRY = `[...(${PANEL}).querySelectorAll("button")].find((b) => b.textContent.trim() === "장면 목록 다시 불러오기")`;
+    await page.evaluate(() => { window.__scene.scenesQueue = ["503"]; });
+    await press("장면 후보로 등록", TS);
+    await until((PANEL) => !!eval(PANEL) && !eval(PANEL).querySelector("select").disabled, "panel 0c", PANEL);
+    const s0 = await sceneGets();
+    await typeInto(PROJECT, P1);
+    await until((SRETRY) => !!eval(SRETRY), "scene retry", SRETRY);
+    assert.match((await panel()).text, /장면 정보를 지금 불러올 수 없어요\. 잠시 뒤 다시 불러와 주세요\./);
+    assert.deepEqual([(await panel()).register, (await panel()).consent[0]], [true, true], "장면 실패: 등록·동의 잠금");
+    await page.evaluate(() => { window.__scene.scenesQueue = ["hold503", "500"]; });
+    await press("장면 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /장면 목록을 다시 불러오고 있어요/.test(eval(PANEL).innerText), "scene reloading", PANEL);
+    await page.evaluate((SRETRY) => { eval(SRETRY).click(); eval(SRETRY).click(); return null; }, SRETRY);
+    await settle(250);
+    assert.equal(await sceneGets(), s0 + 2, "읽는 동안 다시 눌러도 장면 GET은 한 번");
+    await page.evaluate(() => window.__scene.releaseScenes());
+    await until((PANEL) => /장면 정보를 지금 불러올 수 없어요/.test(eval(PANEL).innerText), "scene second failure", PANEL);
+    await settle(200);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "장면 목록 다시 불러오기", "또 실패하면 단추에 초점");
+    await press("장면 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /장면 목록을 읽지 못했어요\./.test(eval(PANEL).innerText), "scene failed 500", PANEL);
+    await settle(200);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "장면 목록 다시 불러오기", "failed에도 단추에 초점");
+    // 다시 읽는 중에 다른 프로젝트(P3)로 바꾸면, 늦게 온 P1 실패 응답은 P3 장면 화면을 덮지 못한다
+    await page.evaluate(() => { window.__scene.scenesQueue = ["hold503"]; });
+    await press("장면 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /장면 목록을 다시 불러오고 있어요/.test(eval(PANEL).innerText), "scene reloading 2", PANEL);
+    await typeInto(PROJECT, P3);
+    await until((SCENE) => !!eval(SCENE) && !eval(SCENE).disabled, "P3 scenes", SCENE);
+    await page.evaluate(() => window.__scene.releaseScenes());
+    await settle(400);
+    let sv = await panel();
+    assert.equal(await page.evaluate((SRETRY) => !eval(SRETRY), SRETRY), true, "늦은 P1 실패가 와도 P3 화면에 다시 불러오기 단추 없음");
+    assert.equal(await page.evaluate((SCENE) => eval(SCENE).disabled, SCENE), false, "P3 장면 칸 유지");
+    assert.doesNotMatch(sv.text, /장면 정보를 지금 불러올 수 없어요/);
+    // 성공 초점: P1로 돌아가 503 → 다시 불러오기 200이면 장면 칸으로
+    await page.evaluate(() => { window.__scene.scenesQueue = ["503"]; });
+    await typeInto(PROJECT, P1);
+    await until((SRETRY) => !!eval(SRETRY), "scene retry 3", SRETRY);
+    await press("장면 목록 다시 불러오기", PANEL);
+    await until((SCENE) => !!eval(SCENE) && !eval(SCENE).disabled, "P1 scenes ok", SCENE);
+    await settle(200);
+    assert.equal(await page.evaluate((SCENE) => document.activeElement === eval(SCENE), SCENE), true, "성공하면 장면 칸으로 초점");
+    assert.deepEqual(await posts(), [], "장면 다시 불러오기 내내 등록 POST 0");
+    await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
+    await until((PANEL) => !eval(PANEL), "panel closed 0c", PANEL);
 
     console.log("STEP 1 단추는 패널만 연다 " + width);
     await press("장면 후보로 등록", TS);

@@ -42,6 +42,12 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   const projectField = useRef<HTMLSelectElement>(null);
   const projectRetry = useRef<HTMLButtonElement>(null);
   const projectLogin = useRef<HTMLParagraphElement>(null);
+  // 장면 목록 다시 불러오기: 안내가 "잠시 뒤 다시 불러와 주세요"인 실패(unlinked·failed)에만 단추를 둔다. 같은 번호표(scenesTicket)를 써서
+  // 다른 프로젝트로 바꾼 뒤 늦게 온 응답은 버린다. 성공하면 장면 칸, 또 실패하면 단추에 초점. 장면 GET만 하고 등록 상태는 그대로.
+  const [scenesReloading, setScenesReloading] = useState(false);
+  const sceneField = useRef<HTMLSelectElement>(null);
+  const sceneRetry = useRef<HTMLButtonElement>(null);
+  const sceneFocus = useRef(false);
   const projectFocus = useRef(false);
   // 결과를 모르는 요청을 되살리면 그 프로젝트·장면도 같이 되살린다(확인 뒤 같은 자리에서 이어 고를 수 있게)
   const [projectId, setProjectId] = useState(pending?.body.projectId ?? "");
@@ -80,6 +86,22 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
     projectFocus.current = false;
     (projects.kind === "ok" ? projectField.current : projects.kind === "failed" ? projectRetry.current : projectLogin.current)?.focus();
   }, [projects, projectsReloading]);
+  async function reloadScenes() {
+    if (scenesReloading || !projectId) return;
+    const project = projectId;
+    const ticket = ++scenesTicket.current;
+    setScenesReloading(true);
+    const reply = await read(scenesApiPath(project));
+    setScenesReloading(false);
+    if (ticket !== scenesTicket.current) return;
+    sceneFocus.current = true;
+    setScenes(scenesOf(reply, project));
+  }
+  useEffect(() => {
+    if (!sceneFocus.current || scenesReloading || scenes === null) return;
+    sceneFocus.current = false;
+    (scenes.kind === "ok" ? sceneField.current : scenes.kind === "unlinked" || scenes.kind === "failed" ? sceneRetry.current : null)?.focus();
+  }, [scenes, scenesReloading]);
   const loadScenes = (project: string) => {
     // 새 요청마다 번호를 올려, 먼저 보낸 다른 프로젝트의 늦은 응답이 지금 고른 프로젝트 화면을 덮지 못하게 한다.
     const ticket = ++scenesTicket.current;
@@ -157,11 +179,14 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
         </>}
         {projects?.kind === "ok" && projects.projects.length === 0 && <p className={t.matchNote}>쇼핑 쇼츠·주제 쇼츠처럼 장면 제작을 쓰는 프로젝트만 고를 수 있어요.</p>}
         {projectId && <label className={t.field}><span>장면</span>
-          <select value={sceneId} disabled={locked || !view || !open} onChange={event => { setSceneId(event.target.value); setDone(null); }}>
+          <select ref={sceneField} value={sceneId} disabled={locked || !view || !open} onChange={event => { setSceneId(event.target.value); setDone(null); }}>
             <option value="">{scenes === null ? "불러오는 중…" : !view ? "장면을 읽지 못했어요" : view.scenes.length ? "장면을 고르세요" : "장면이 없어요"}</option>
             {view?.scenes.map(item => <option key={item.id} value={item.id}>장면 {item.position}{item.selectedVersion ? ` · 지금 고른 결과 버전 ${item.selectedVersion.version}` : " · 고른 결과 없음"}</option>)}
           </select></label>}
-        {scenes && scenes.kind !== "ok" && <p className={t.error} role="alert">{scenesText[scenes.kind]}</p>}
+        {scenes && scenes.kind !== "ok" && <p className={t.error} role="alert">{scenesReloading ? "장면 목록을 다시 불러오고 있어요…" : scenesText[scenes.kind]}</p>}
+        {scenes && (scenes.kind === "unlinked" || scenes.kind === "failed") && projectId && !locked &&
+          <button ref={sceneRetry} type="button" className={r.ghost} aria-disabled={scenesReloading} aria-busy={scenesReloading} onClick={() => void reloadScenes()}>
+            {scenesReloading && <Loader2 size={14} className={r.spin} aria-hidden />}장면 목록 다시 불러오기</button>}
         {view && !open && <p className={t.error} role="alert">이 프로젝트는 지금 장면 후보를 올릴 수 없어요. 기획 승인과 장면 제작 단계(시작 전·진행 중)를 확인해 주세요.</p>}
         <label className={r.consent}><input type="checkbox" checked={agree} disabled={locked || !scene} onChange={event => setAgree(event.target.checked)} />
           <span>이 이미지를 {projectTitle || "고른 프로젝트"}의 비공개 자료로 저장하고 {scene ? `장면 ${scene.position}` : "고른 장면"}의 후보로 올리는 데 동의해요.</span></label>
