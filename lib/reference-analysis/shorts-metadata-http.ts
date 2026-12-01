@@ -3,6 +3,7 @@
 import { openRuntimeGeminiCredentialStore } from "./analysis-credential-store";
 import { shortsMetadataRequest } from "./shorts-metadata-contract";
 import { inferShortsMetadata, readShortsMetadata, ShortsMetadataError } from "./shorts-metadata";
+import { buildShortsMetadataEstimate } from "./shorts-metadata-estimate";
 import { createYouTubeAdminAccess, youtubeHttpDefaults, youtubeJson } from "./youtube-credential-http";
 import { YouTubeDataError } from "./youtube-data";
 
@@ -25,7 +26,7 @@ export function createShortsMetadataPost(overrides: Partial<typeof defaults> = {
     if (!youtube || !gemini) return youtubeJson({ code: "storage_unavailable" }, 503);
     inFlight.add(owner);
     try {
-      const { videoId, youtubeCredentialVersion, geminiCredentialVersion } = checked.data;
+      const { videoId, youtubeCredentialVersion, geminiCredentialVersion, estimate: wantsEstimate } = checked.data;
       const [yt, modelSettings] = await Promise.all([youtube.open(owner), gemini.open(owner, "reference")]);
       const model = modelSettings?.models.shorts;
       if (!yt || !modelSettings || !model) return youtubeJson({ code: "not_configured" }, 503);
@@ -48,8 +49,12 @@ export function createShortsMetadataPost(overrides: Partial<typeof defaults> = {
       if (request.signal.aborted) return youtubeJson({ code: "request_cancelled" }, 499);
       if (signal.aborted) return youtubeJson({ code: "timed_out" }, 504);
       if (!current) return youtubeJson({ code: "stale" }, 409);
+      // S3: estimate: true를 명시한 요청에만, 이미 검증한 사실·추론으로 서버가 추정 보고서를 만든다(새 호출 없음). 못 만들면 키를 뺀다.
+      const estimate = wantsEstimate
+        ? buildShortsMetadataEstimate({ facts: source.facts, inference, model, secrets: [yt.apiKey, modelSettings.apiKey] })
+        : null;
       return youtubeJson({ schemaVersion: 1, evidence: "youtube_metadata", youtubeCredentialVersion, geminiCredentialVersion,
-        publicData: source.facts, inference: { kind: "model_inference", ...inference } });
+        publicData: source.facts, inference: { kind: "model_inference", ...inference }, ...(estimate && { estimate }) });
     } catch (error) {
       if (request.signal.aborted) return youtubeJson({ code: "request_cancelled" }, 499);
       if (error instanceof YouTubeDataError || error instanceof ShortsMetadataError) {

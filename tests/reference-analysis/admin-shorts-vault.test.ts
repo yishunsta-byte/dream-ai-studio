@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerAuthResult } from "@/lib/auth/resolve";
 import {
-  shortsVaultProjectBodyLimit, shortsVaultPromptSearchPath, shortsVaultPromptSetBodyLimit, shortsVaultSearchBodyLimit,
+  hasShortsVaultSecret, shortsVaultProjectBodyLimit, shortsVaultPromptSearchPath, shortsVaultPromptSetBodyLimit, shortsVaultSearchBodyLimit,
 } from "@/lib/reference-analysis/shorts-vault-contract";
 import { createShortsVaultHttp } from "@/lib/reference-analysis/shorts-vault-http";
 import type { ShortsVaultStore } from "@/lib/reference-analysis/shorts-vault-store";
@@ -106,7 +106,8 @@ describe("administrator Shorts vault HTTP", () => {
       expect(reply.status).toBe(400);
       expect(await reply.json()).toEqual({ code: "invalid_input" });
     }
-    for (const secret of ["AIza" + "a".repeat(35), "sk-ant-" + "b".repeat(30), "-----BEGIN PRIVATE KEY-----"]) {
+    for (const secret of ["AIza" + "a".repeat(35), "sk-ant-" + "b".repeat(30), "-----BEGIN PRIVATE KEY-----", "메모_sk-" + "c".repeat(24),
+      "첫 줄\nsk-" + "d".repeat(24), "값\tsk-ant-" + "e".repeat(24), "끝\r\nsk-" + "f".repeat(24)]) {
       const reply = await http.createProject(req("POST", { requestId, document: { ...doc, direction: `메모 ${secret}` } }));
       expect(reply.status).toBe(400);
       expect(await reply.json()).toEqual({ code: "secret_rejected" });
@@ -120,6 +121,33 @@ describe("administrator Shorts vault HTTP", () => {
     expect((await http.createProject(req("POST", "{\"requestId\":"))).status).toBe(400);
     expect(store.createProject).not.toHaveBeenCalled();
     expect(store.replaceProject).not.toHaveBeenCalled();
+  });
+
+  it("catches sk- keys after underscores or punctuation but not inside ordinary words (Tester b7a5264 ①)", () => {
+    for (const raw of ["sk-" + "a".repeat(24), "sk-ant-" + "b".repeat(24), "model_sk-" + "c".repeat(24), "x_sk-ant-" + "d".repeat(24),
+      "a-sk-" + "e".repeat(24), "\"sk-" + "f".repeat(24), "키 sk-" + "g".repeat(24), "AIza" + "h".repeat(35), "X-Goog-Api-Key"]) {
+      expect(hasShortsVaultSecret({ hook: raw }), raw).toBe(true);
+    }
+    for (const raw of ["task-" + "a".repeat(24), "desk-" + "b".repeat(24), "risk-" + "c".repeat(24), "ask9sk-" + "d".repeat(24), "sk-small", "AIza-mini"]) {
+      expect(hasShortsVaultSecret({ hook: raw }), raw).toBe(false);
+    }
+  });
+
+  it("checks each original string, so keys right after newlines, tabs or CR are caught (Tester 12c096a)", () => {
+    const key = "sk-" + "a".repeat(24);
+    for (const document of [
+      { hook: `첫 줄\n${key}` }, { hook: `값\t${key}` }, { hook: `끝\r${key}` }, { hook: `여러\n줄\n\tsk-ant-${"b".repeat(24)}` },
+      { hook: `줄\nAIza${"c".repeat(35)}` }, { hook: "머리\nx-goog-api-key" }, { hook: "\n-----BEGIN RSA PRIVATE KEY-----" },
+      { [key]: "키 이름 안" }, { scenes: [{ lines: ["보통", [`깊은\n${key}`]] }] },
+    ]) {
+      expect(hasShortsVaultSecret(document), JSON.stringify(document)).toBe(true);
+    }
+    for (const document of [
+      { hook: "첫 줄\n둘째 줄\t셋째" }, { hook: `\ntask-${"d".repeat(24)}\ndesk-${"e".repeat(24)}` }, { hook: "sk-small\nAIza-mini" },
+      { scenes: [{ lines: ["보통", ["깊은 보통 글"]] }], count: 3, flag: null, ok: true },
+    ]) {
+      expect(hasShortsVaultSecret(document), JSON.stringify(document)).toBe(false);
+    }
   });
 
   it("enforces 256 KiB for prompt sets and 512 KiB for projects", async () => {

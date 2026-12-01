@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import {
   SHORTS_ANALYSIS_URI, shortsAnalysisAvailabilitySchema, shortsAnalysisResultSchema, shortsMultiAnalysisResultSchema, youtubeVideoId,
-  type ShortsAnalysisResult, type ShortsMultiAnalysisResult,
+  type ShortsAnalysisResult, type ShortsEstimateResult, type ShortsMultiAnalysisResult,
 } from "@/lib/reference-analysis/shorts-analysis-contract";
 import { durationText, metricText, safeThumbnail } from "../admin-shorts-search";
 import { ratioText, vphText } from "../shorts-metrics";
+import { replyMessage, requestMetadataEstimate, type Reply } from "../shorts-original/shorts-client";
+import { ShortsEstimateView, ShortsReportSections } from "./shorts-report";
 import { picksKey, sameOrder, type ShortsSourceAnalysis, type ShortsSourceMultiAnalysis, type ShortsSourcePick } from "./source-step-data";
 import s from "./source-steps.module.css";
 
@@ -39,6 +41,47 @@ type Availability = { kind: "checking" } | { kind: "configured" } | { kind: "not
 // Tester D3: Gemini 쪽 실패(키 거절·한도·공급자 오류)에는 API연동 링크를 함께 보인다(⑥ BGM 실패 안내와 같은 방식).
 const settingsCodes = new Set(["invalid_key", "quota_exceeded", "provider_error"]);
 type Notice = { tone: "status" | "alert"; text: string; settings?: boolean };
+// P1-08-SHORTS-ORIGINAL-REPORT-S4-UI: 단건 ②는 '영상 직접 분석'과 '메타데이터 추정'을 탭으로 나눈다. 추정은 사용자가 탭을 고르고 동의해 누를 때만
+// 기존 메타데이터 분석 경로(estimate: true, ①의 YouTube 키 버전·지금 Gemini 버전)로 한 번 요청한다. 추정 결과는 이 화면 메모리에만 두고
+// onResult·onNext(③ 소재·탭 저장·보관함)로 보내지 않는다. 영상(묶음)이 바뀌면 셸이 새로 그려 진행 중 요청을 끊고, 화면을 떠나도 끊는다.
+type Source = "direct" | "estimate";
+const sources: readonly { id: Source; label: string }[] = [{ id: "direct", label: "🎬 영상 직접 분석" }, { id: "estimate", label: "🧭 메타데이터 추정" }];
+type Estimate = { videoId: string; title: string; result: ShortsEstimateResult; estimatedAt: string };
+const estimateErrors: Record<string, string> = {
+  analysis_in_progress: "이미 메타데이터 분석이 진행 중이에요. 끝난 뒤 다시 시도해 주세요.",
+  stale: "① 검색 뒤 YouTube 키나 Gemini 설정이 바뀌었어요. ① 쇼츠 검색에서 다시 검색한 뒤 추정해 주세요.",
+  video_unavailable: "영상 정보를 읽지 못했어요. 비공개이거나 삭제된 영상일 수 있어요.",
+  comments_unavailable: "댓글 정보를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.",
+  quota_exceeded: "YouTube 또는 Gemini 사용 한도에 걸렸어요. 잠시 뒤 다시 시도하거나 API연동에서 한도를 확인해 주세요.",
+  invalid_key: "YouTube 또는 Gemini가 키를 받아 주지 않았어요. API연동에서 키를 확인해 주세요.",
+  invalid_input: "영상 정보가 형식에 맞지 않아요. ①에서 영상을 다시 골라 주세요.",
+  request_cancelled: "추정을 취소했어요.",
+};
+const estimateSettingsCodes = new Set(["not_configured", "invalid_key", "quota_exceeded", "model_error"]);
+function estimateNotice(reply: Exclude<Reply<unknown>, { kind: "ok" }>): Notice {
+  if (reply.kind === "denied") return { tone: "alert", text: denied };
+  const text = Object.hasOwn(estimateErrors, reply.code) ? estimateErrors[reply.code] : replyMessage(reply);
+  return { tone: "alert", text, settings: estimateSettingsCodes.has(reply.code) };
+}
+
+/** 분석 근거 탭: 왼쪽·오른쪽 화살표·Home·End로 옮기고, 고른 탭만 Tab 순서에 둔다. 탭을 바꿔도 요청하지 않는다. */
+function SourceTabs({ id, value, onChange }: { id: string; value: Source; onChange: (next: Source) => void }) {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const index = sources.findIndex(source => source.id === value);
+    const next = event.key === "ArrowRight" ? (index + 1) % sources.length : event.key === "ArrowLeft" ? (index - 1 + sources.length) % sources.length
+      : event.key === "Home" ? 0 : event.key === "End" ? sources.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    onChange(sources[next].id);
+    buttons.current[next]?.focus();
+  };
+  return <div className={s.tabs} role="tablist" aria-label="분석 근거" onKeyDown={move}>
+    {sources.map((source, index) => <button key={source.id} ref={node => { buttons.current[index] = node; }} type="button" role="tab"
+      id={`${id}-tab-${source.id}`} aria-selected={value === source.id} aria-controls={`${id}-panel-${source.id}`} tabIndex={value === source.id ? 0 : -1}
+      className={s.tab} data-source={source.id} onClick={() => onChange(source.id)}>{source.label}</button>)}
+  </div>;
+}
 
 export type ShortsSourceAnalyzeProps = {
   /** ①에서 고른 영상들(고른 순서, 최대 3개). 비면 '돌아가기'만 보인다. 1개면 단건, 2개 이상이면 묶음 분석이다. */
@@ -130,15 +173,39 @@ function Findings({ id, result, heading, videos, badge }: {
     { icon: "🔊", name: "소리", tactic: "음악·효과음·말투", text: findings.sound },
   ] as const).filter(item => item.text);
   const segments: readonly { timestamp: string; evidence: string; video?: number }[] = findings.segments;
-  return <>
-    <section className={s.card} data-tone="video" aria-labelledby={`${id}-result`}>
-      <div className={s.badgeRow}>
-        <span className={s.evidence}>{badge}</span>
-        <span className={s.engine}>Gemini · 공개 영상 근거</span>
-      </div>
-      <h3 id={`${id}-result`} ref={heading} tabIndex={-1} className={s.sectionTitle} style={{ marginTop: 12 }}>{videos ? "공통 패턴 요약" : "분석 요약"}</h3>
-      <p className={s.summary}>{findings.summary}</p>
+  // S4: 서버가 원본 모양 보고서(report, 근거 youtube_video)를 붙였으면 원본 섹션으로 보인다. 없으면(예전 결과·report만 버려진 결과) 아래 기존 화면 그대로다.
+  const report = result.report;
+  const segmentList = segments.length === 0 ? <p className={s.empty}>시간이 표시된 구간 근거가 없어요.</p> : <ol className={s.timeline}>
+    {segments.map((segment, index) => <li key={`${segment.video ?? 0}-${segment.timestamp}-${index}`} className={s.timelineItem}>
+      <p className={s.timelineRange}>{videos && segment.video !== undefined ? `영상 ${segment.video} · ${segment.timestamp}` : segment.timestamp}</p>
+      {videos && segment.video !== undefined && <p className={s.timelineSource} title={videos[segment.video - 1]?.title}>{videos[segment.video - 1]?.title}</p>}
+      <p className={s.timelineText}>{segment.evidence}</p>
+    </li>)}
+  </ol>;
+  const prompt = findings.draftPrompt && <section className={s.card} aria-labelledby={`${id}-prompt`}>
+    <h3 id={`${id}-prompt`} className={s.sectionTitle}>🎨 재현용 초안 프롬프트</h3>
+    <p className={s.prompt}>{findings.draftPrompt}</p>
+  </section>;
+  const summary = <section className={s.card} data-tone="video" aria-labelledby={`${id}-result`}>
+    <div className={s.badgeRow}>
+      <span className={s.evidence}>{badge}</span>
+      <span className={s.engine}>{report ? `분석 엔진: ${report.modelLabel}` : "Gemini · 공개 영상 근거"}</span>
+    </div>
+    <h3 id={`${id}-result`} ref={heading} tabIndex={-1} className={s.sectionTitle} style={{ marginTop: 12 }}>{videos ? "공통 패턴 요약" : "분석 요약"}</h3>
+    <p className={s.summary}>{findings.summary}</p>
+    {report?.note && <p className={s.reportNote} role="note">⚠️ {report.note}</p>}
+  </section>;
+  if (report) return <div className={s.reportStack} data-report="direct">
+    {summary}
+    <ShortsReportSections id={`${id}-direct`} report={report} />
+    <section className={s.card} aria-labelledby={`${id}-timeline`}>
+      <h3 id={`${id}-timeline`} className={s.sectionTitle}>🔎 영상 구간 근거 <span className={s.count}>({segments.length}개 · 시간 표시)</span></h3>
+      {segmentList}
     </section>
+    {prompt}
+  </div>;
+  return <>
+    {summary}
 
     <section className={s.card} aria-labelledby={`${id}-mech`}>
       <h3 id={`${id}-mech`} className={s.sectionTitle}>🎯 바이럴 메커니즘 <span className={s.count}>({mechanisms.length}개 · 영상에서 확인된 것만)</span></h3>
@@ -153,19 +220,10 @@ function Findings({ id, result, heading, videos, badge }: {
 
     <section className={s.card} aria-labelledby={`${id}-timeline`}>
       <h3 id={`${id}-timeline`} className={s.sectionTitle}>⏱️ 구간별 타임라인 <span className={s.count}>({segments.length}개)</span></h3>
-      {segments.length === 0 ? <p className={s.empty}>시간이 표시된 구간 근거가 없어요.</p> : <ol className={s.timeline}>
-        {segments.map((segment, index) => <li key={`${segment.video ?? 0}-${segment.timestamp}-${index}`} className={s.timelineItem}>
-          <p className={s.timelineRange}>{videos && segment.video !== undefined ? `영상 ${segment.video} · ${segment.timestamp}` : segment.timestamp}</p>
-          {videos && segment.video !== undefined && <p className={s.timelineSource} title={videos[segment.video - 1]?.title}>{videos[segment.video - 1]?.title}</p>}
-          <p className={s.timelineText}>{segment.evidence}</p>
-        </li>)}
-      </ol>}
+      {segmentList}
     </section>
 
-    {findings.draftPrompt && <section className={s.card} aria-labelledby={`${id}-prompt`}>
-      <h3 id={`${id}-prompt`} className={s.sectionTitle}>🎨 재현용 초안 프롬프트</h3>
-      <p className={s.prompt}>{findings.draftPrompt}</p>
-    </section>}
+    {prompt}
   </>;
 }
 
@@ -193,10 +251,70 @@ function SingleAnalyze({ pick, onBack, onResult, onNext, initialAnalysis = null,
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const videoId = pick.videoId;
   const consent = consentFor === videoId;
+  // S4 메타데이터 추정(이 화면 메모리에만 둔다). 동의는 영상마다 새로 받는다.
+  const [tab, setTab] = useState<Source>("direct");
+  const [estimateConsentFor, setEstimateConsentFor] = useState<string | null>(null);
+  const [estimating, setEstimating] = useState(false);
+  const [estimateNote, setEstimateNote] = useState<Notice | null>(null);
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const estimateActive = useRef<AbortController | null>(null);
+  const estimateHeading = useRef<HTMLHeadingElement>(null);
+  const estimateButton = useRef<HTMLButtonElement>(null);
+  // S4-CANCEL-FOCUS: '추정 취소'를 직접 누르면 그 단추가 사라진다. 다시 쓸 수 있게 된 같은 칸의 추정 단추로 초점을 돌려
+  // 다음 Tab이 화면 처음으로 튀지 않게 한다. 영상 변경·화면 이탈(새로 그림)이나 사용자가 이미 다른 탭·칸으로 옮긴 경우에는 끌어오지 않는다.
+  const refocusAfterCancel = useRef(false);
+  const estimateConsent = estimateConsentFor === videoId;
 
-  useEffect(() => () => active.current?.abort(), []);
-  // 분석 중에 영상이 바뀌면 그 요청을 끊는다(늦은 응답이 다른 영상 결과로 보이지 않게).
-  useEffect(() => () => { active.current?.abort(); active.current = null; setRunning(false); }, [videoId]);
+  useEffect(() => () => { active.current?.abort(); estimateActive.current?.abort(); }, []);
+  // 분석 중에 영상이 바뀌면 그 요청을 끊는다(늦은 응답이 다른 영상 결과로 보이지 않게). 추정 요청도 같다.
+  useEffect(() => () => {
+    active.current?.abort(); active.current = null; setRunning(false);
+    estimateActive.current?.abort(); estimateActive.current = null; setEstimating(false);
+  }, [videoId]);
+
+  useEffect(() => {
+    if (estimating || !refocusAfterCancel.current) return;
+    refocusAfterCancel.current = false;
+    const button = estimateButton.current;
+    const panel = button?.closest("[role=tabpanel]");
+    if (!button || !panel || tab !== "estimate" || panel.hasAttribute("hidden")) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !panel.contains(active)) return;
+    button.focus();
+  }, [estimating, tab]);
+
+  async function runEstimate() {
+    if (!estimateConsent || estimateActive.current) return;
+    const controller = new AbortController();
+    estimateActive.current = controller;
+    setEstimating(true);
+    setEstimateNote(null);
+    const target = pick;
+    const reply = await requestMetadataEstimate(target.videoId, target.credentialVersion, controller.signal);
+    // 취소했거나 영상이 바뀌었으면 늦은 응답은 버린다.
+    if (estimateActive.current !== controller) return;
+    estimateActive.current = null;
+    setEstimating(false);
+    if (reply.kind !== "ok") {
+      if (reply.kind === "failed" && reply.code === "cancelled") return;
+      setEstimateNote(estimateNotice(reply));
+      return;
+    }
+    if (!reply.value.estimate) {
+      setEstimateNote({ tone: "alert", text: "이 영상으로는 추정 보고서를 만들지 못했어요. 앞 추정 결과는 그대로예요. 영상 직접 분석을 이용해 주세요." });
+      return;
+    }
+    setEstimate({ videoId: target.videoId, title: target.title, result: reply.value.estimate.result, estimatedAt: new Date().toISOString() });
+    setEstimateNote({ tone: "status", text: "메타데이터 추정을 마쳤어요. 영상을 직접 본 결과가 아니에요." });
+    requestAnimationFrame(() => estimateHeading.current?.focus({ preventScroll: false }));
+  }
+  function cancelEstimate() {
+    refocusAfterCancel.current = true;
+    estimateActive.current?.abort();
+    estimateActive.current = null;
+    setEstimating(false);
+    setEstimateNote({ tone: "status", text: "추정을 취소했어요. 앞 추정 결과는 그대로예요." });
+  }
 
   async function analyze() {
     if (availability.kind !== "configured" || !consent || active.current) return;
@@ -241,6 +359,7 @@ function SingleAnalyze({ pick, onBack, onResult, onNext, initialAnalysis = null,
 
   const shown = analysis && analysis.videoId === pick.videoId ? analysis : null;
   const other = analysis && analysis.videoId !== pick.videoId ? analysis : null;
+  const shownEstimate = estimate && estimate.videoId === pick.videoId ? estimate : null;
 
   return <div className={s.root} data-source-step="analyze">
     <Header count={1} />
@@ -250,7 +369,11 @@ function SingleAnalyze({ pick, onBack, onResult, onNext, initialAnalysis = null,
         <button type="button" className={s.textLink} onClick={onBack}>영상 다시 선택</button>
       </div>
       <div className={s.targets}><Target pick={pick} /></div>
+    </section>
 
+    <SourceTabs id={id} value={tab} onChange={setTab} />
+    <div role="tabpanel" id={`${id}-panel-direct`} aria-labelledby={`${id}-tab-direct`} hidden={tab !== "direct"} className={s.panel} data-panel="direct">
+    <section className={s.card} aria-label="영상 직접 분석 실행">
       <AvailabilityNotice availability={availability} settingsHref={settingsHref} recheck={recheck} />
       <label className={s.consent}>
         <input type="checkbox" checked={consent} disabled={availability.kind !== "configured" || running}
@@ -278,6 +401,34 @@ function SingleAnalyze({ pick, onBack, onResult, onNext, initialAnalysis = null,
         <button type="button" className={s.primary} disabled={running} onClick={() => onNext(shown)}>이 공식으로 소재 6개 발굴하기 ➔</button>
       </div>}
     </>}
+    </div>
+
+    <div role="tabpanel" id={`${id}-panel-estimate`} aria-labelledby={`${id}-tab-estimate`} hidden={tab !== "estimate"} className={s.panel} data-panel="estimate">
+    <section className={s.card} data-tone="estimate" aria-labelledby={`${id}-estimate-title`}>
+      <h3 id={`${id}-estimate-title`} className={s.sectionTitle}>🧭 단건 메타데이터 추정</h3>
+      <p className={s.scope} id={`${id}-estimate-scope`}>영상을 직접 보지 않고 이 영상의 제목·설명·공개 지표·댓글 표본만으로 원본 보고서 모양을 추정해요.
+        화면·소리·자막·구간은 확인할 수 없어 대부분 &lsquo;확인 불가&rsquo;나 &lsquo;(추정)&rsquo;으로 나와요.
+        추정 결과는 이 화면에서 읽기만 하고 ③ 소재 발굴·작업 저장·보관함으로 넘기지 않아요.</p>
+      <label className={s.consent}>
+        <input type="checkbox" checked={estimateConsent} disabled={estimating}
+          onChange={event => setEstimateConsentFor(event.target.checked ? pick.videoId : null)} />
+        <span>분석 권리를 확인했고 영상 ID를 YouTube와 Gemini에 보내 제목·지표·댓글로 추정하는 데 동의해요.</span>
+      </label>
+      <div className={s.actions}>
+        <button ref={estimateButton} type="button" className={s.primary} aria-describedby={`${id}-estimate-scope`} disabled={!estimateConsent || estimating} onClick={() => void runEstimate()}>
+          {estimating ? "추정 중…" : shownEstimate ? "다시 추정하기" : "🧭 메타데이터로 추정하기"}</button>
+        {estimating && <button type="button" className={s.ghost} onClick={cancelEstimate}>추정 취소</button>}
+      </div>
+      <p className={s.help}>동의하고 단추를 누를 때만 보내요(요청 1번). ①에서 검색할 때 쓴 YouTube 키 버전과 지금 저장된 Gemini 설정으로 확인하고, 결과는 저장·게시하지 않아요.</p>
+    </section>
+
+    {estimating && <div className={`${s.card} ${s.loading}`} role="status">
+      <span className={s.spinner} aria-hidden="true" />
+      <div><p className={s.loadingTitle}>메타데이터 추정 중…</p><p className={s.loadingDesc}>YouTube 공개 정보와 댓글 표본을 읽고 Gemini가 추정을 정리하고 있어요.</p></div>
+    </div>}
+    {estimateNote && <p className={estimateNote.tone === "alert" ? s.error : s.notice} role={estimateNote.tone === "alert" ? "alert" : "status"}>{estimateNote.text}{estimateNote.settings && <> <a className={s.link} href={settingsHref}>API연동 보기</a></>}</p>}
+    {shownEstimate && <ShortsEstimateView id={id} title={shownEstimate.title} result={shownEstimate.result} heading={estimateHeading} />}
+    </div>
   </div>;
 }
 

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { analysisCredentialPath } from "@/lib/reference-analysis/analysis-credential-contract";
 import { shortsIdeasPath, shortsIdeasResult } from "@/lib/reference-analysis/shorts-ideas-contract";
 import { shortsBgmPromptPath, shortsBgmPromptResult } from "@/lib/reference-analysis/shorts-bgm-prompt-contract";
+import { shortsMetadataPath, shortsMetadataResult, type ShortsMetadataEstimate } from "@/lib/reference-analysis/shorts-metadata-contract";
 import {
   shortsScenePromptPath, shortsScenePromptsBatchResult, shortsScenePromptsRangeResult,
 } from "@/lib/reference-analysis/shorts-scene-prompt-contract";
@@ -99,6 +100,23 @@ export const requestScenePromptRange = (body: Record<string, unknown> & { range:
     signal, generationTimeout));
 export const requestBgmPrompt = (body: Record<string, unknown>, signal: AbortSignal) => withGemini(signal, version =>
   call(shortsBgmPromptPath, "POST", { ...body, authorized: true, geminiCredentialVersion: version }, safe(shortsBgmPromptResult), signal, generationTimeout));
+
+/**
+ * P1-08-SHORTS-ORIGINAL-REPORT-S4-UI: ②의 '메타데이터 추정' 탭에서 사용자가 동의하고 단추를 누를 때만 부른다(자동 요청 없음).
+ * 서버 S3 계약 그대로 estimate: true를 명시한다. YouTube 키 버전은 ①에서 검색할 때 쓴 버전 그대로, Gemini 버전은 다른 생성 요청처럼 지금 저장된 값을 읽는다.
+ * 응답은 계약으로 다시 검사하고, 보낸 영상·두 버전과 다르면 쓰지 않는다(invalid_response).
+ * 서버가 추정 보고서를 만들지 못하면(estimate 없음) estimate: null로 돌려준다. 추정 결과는 영상 직접 결과 계약으로 읽히지 않는다.
+ */
+export const requestMetadataEstimate = (videoId: string, youtubeCredentialVersion: number, signal: AbortSignal) =>
+  withGemini<{ estimate: ShortsMetadataEstimate | null }>(signal, version => call(shortsMetadataPath, "POST",
+    { videoId, authorized: true, youtubeCredentialVersion, geminiCredentialVersion: version, estimate: true },
+    json => {
+      const value = safe(shortsMetadataResult)(json);
+      if (!value || value.publicData.videoId !== videoId || value.youtubeCredentialVersion !== youtubeCredentialVersion || value.geminiCredentialVersion !== version) return null;
+      const estimate = value.estimate ?? null;
+      if (estimate && (estimate.result.videoIds.length !== 1 || estimate.result.videoIds[0] !== videoId)) return null;
+      return { estimate };
+    }, signal, generationTimeout));
 
 // 보관함. 문서는 받을 때도 엄격한 Vault 계약으로 검사한다.
 const promptSummary = z.object({ id: z.string(), title: z.string(), ideaTitle: z.string(), keyword: z.string(),

@@ -4,7 +4,8 @@ import { z } from "zod";
 import { resolveServerAuth } from "../auth/resolve";
 import { readLimitedText, rejectForeignWrite } from "../public-showcase/admin-publication-http";
 import {
-  shortsAnalysisMaxVideos, shortsFindingsSchema, shortsMultiAnalysisResultSchema, youtubeVideoId,
+  SHORTS_MECHANISMS, SHORTS_TIMELINE, SHORTS_UNCONFIRMED, shortsAnalysisMaxVideos, shortsFindingsSchema, shortsMultiAnalysisResultSchema,
+  shortsReportSchema, youtubeVideoId, type ShortsReport,
 } from "./shorts-analysis-contract";
 import type { GeminiSettings } from "./analysis-gemini-settings";
 
@@ -63,6 +64,50 @@ const instructions = [
   "모든 텍스트는 600자 이내, draftPrompt는 1400자 이내로 작성하세요.",
 ].join("\n");
 
+// P1-08-SHORTS-ORIGINAL-REPORT-S2-YOUTUBE: 같은 호출 1회 안에서 원본 v2.01 모양 보고서(report, 선택)를 함께 받는다.
+// 모델은 tactic·analysis 같은 서술만 쓴다. 제목·아이콘·구간·근거 종류·엔진 이름은 서버가 채우고, 댓글 반응은 이 호출이 댓글을 보지 않으므로 비운다.
+// 칸마다 짧은 길이를 지시한다. 출력 상한은 findings+report와 생각 토큰을 함께 담도록 8192로 올렸다(주인님 승인 2026-11-23, Tester S2 위험).
+const reportInstructions = (multi: boolean) => [
+  `같은 JSON에 report 객체를 함께 넣으세요. report는 ${multi ? "영상들에 공통된 " : ""}바이럴 구조 보고서이며 영상에서 직접 보고 들은 것만 씁니다.`,
+  `report.mechanisms는 정확히 ${SHORTS_MECHANISMS.length}개의 {tactic, analysis} 배열입니다. 순서: ${SHORTS_MECHANISMS.map((item, index) => `${index + 1}) ${item.title}: ${item.hint}`).join(" / ")}. tactic은 40자, analysis는 120자 이내입니다.`,
+  `report.timeline은 정확히 ${SHORTS_TIMELINE.length}개의 {tactic, psychologicalTrigger} 배열입니다. 순서: ${SHORTS_TIMELINE.map(item => item.range).join(" / ")}. tactic은 80자, psychologicalTrigger는 50자 이내입니다.`,
+  "report.visualStyle은 {lensAndFraming, cameraMovement, lightingArchitecture, colorGrading, subjectComposition, textureAesthetic, motionVFXPacing, promptModifiers}이며 각 60자 이내입니다. promptModifiers는 이미지·영상 생성용 영어 키워드(쉼표 구분, 200자 이내)이고 없으면 빈 문자열입니다.",
+  "report.contentDNA는 {topicPattern, hookPattern, narrativePattern}이며 각 80자 이내입니다.",
+  "report.transcript는 영상에서 실제로 들은 대사 받아쓰기(300자 이내)이고 들리는 대사가 없으면 null입니다. report.note는 분석 한계 한 줄(100자 이내) 또는 null입니다.",
+  `영상에서 확인하지 못한 칸은 지어내지 말고 "${SHORTS_UNCONFIRMED}"로 적으세요. 화면에 보이지 않는 자막·조명·색감을 추정하지 마세요. 제목·아이콘·구간·댓글은 쓰지 마세요.`,
+].join("\n");
+
+// 모델이 낸 report에서 서술 칸만 골라 서버 확정 값(근거 종류·엔진 이름·고정 제목·아이콘·구간, 빈 댓글)과 합친다.
+// 계약(shortsReportSchema)을 통과하지 못하면 report만 버리고 findings는 그대로 돌려준다.
+const record = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const pick = (value: unknown, keys: readonly string[]) => {
+  const source = record(value);
+  return source ? Object.fromEntries(keys.filter(key => key in source).map(key => [key, source[key]])) : value;
+};
+const optionalText = (value: unknown) => value === undefined || value === null || value === SHORTS_UNCONFIRMED
+  || (typeof value === "string" && !value.trim()) ? null : value;
+const visualKeys = ["lensAndFraming", "cameraMovement", "lightingArchitecture", "colorGrading", "subjectComposition", "textureAesthetic",
+  "motionVFXPacing", "promptModifiers"] as const;
+function directVideoReport(output: unknown, model: string): ShortsReport | undefined {
+  const raw = record(record(output)?.report);
+  if (!raw) return undefined;
+  const fixed = <T extends object>(items: unknown, fixedItems: readonly T[], keys: readonly string[]) =>
+    Array.isArray(items) && items.length === fixedItems.length ? items.map((item, index) => ({ ...record(pick(item, keys)), ...fixedItems[index] })) : items;
+  const checked = shortsReportSchema.safeParse({
+    basis: "youtube_video",
+    modelLabel: model,
+    mechanisms: fixed(raw.mechanisms, SHORTS_MECHANISMS.map(({ title, icon }) => ({ title, icon })), ["tactic", "analysis"]),
+    timeline: fixed(raw.timeline, SHORTS_TIMELINE, ["tactic", "psychologicalTrigger"]),
+    visualStyle: pick(raw.visualStyle, visualKeys),
+    contentDNA: pick(raw.contentDNA, ["topicPattern", "hookPattern", "narrativePattern"]),
+    commentInsights: [],
+    note: optionalText(raw.note),
+    transcript: optionalText(raw.transcript),
+  });
+  return checked.success ? checked.data : undefined;
+}
+
 // 원본 v2.01 pipeline.ts처럼 첨부 순서대로 [영상 n]을 붙이고 공통 패턴을 교차 종합하게 한다.
 const multiInstructions = (count: number) => [
   `공개 YouTube 쇼츠 ${count}개를 함께 분석하고 한국어 JSON만 반환하세요.`,
@@ -86,6 +131,8 @@ export function allowsMultipleYoutubeVideos(model: string): boolean {
   const minor = Number(version[2] ?? 0);
   return major > 2 || (major === 2 && minor >= 5);
 }
+
+export const shortsAnalysisMaxOutputTokens = 8192;
 
 const watchUri = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const singleParts = (id: string) => [
@@ -183,9 +230,9 @@ export function createShortsAnalysisHttp(dependencies: Partial<typeof defaults> 
             signal,
             headers: { "content-type": "application/json", "x-goog-api-key": key },
             body: JSON.stringify({
-              systemInstruction: { parts: [{ text: multi ? multiInstructions(ids.length) : instructions }] },
+              systemInstruction: { parts: [{ text: `${multi ? multiInstructions(ids.length) : instructions}\n${reportInstructions(multi)}` }] },
               contents: [{ role: "user", parts: multi ? multiParts(ids) : singleParts(ids[0]) }],
-              generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 },
+              generationConfig: { responseMimeType: "application/json", maxOutputTokens: shortsAnalysisMaxOutputTokens },
             }),
           },
         );
@@ -199,15 +246,16 @@ export function createShortsAnalysisHttp(dependencies: Partial<typeof defaults> 
         let output: unknown;
         try { output = JSON.parse(content); }
         catch { return json({ error: "invalid_response" }, 502); }
+        const report = directVideoReport(output, model);
         if (multi) {
-          const checked = shortsMultiAnalysisResultSchema.safeParse({ evidence: "youtube_video", videoIds: ids, findings: output });
+          const checked = shortsMultiAnalysisResultSchema.safeParse({ evidence: "youtube_video", videoIds: ids, findings: output, ...(report && { report }) });
           if (!checked.success) return json({ error: "invalid_response" }, 502);
           return json({ result: checked.data });
         }
         const findings = shortsFindingsSchema.safeParse(output);
         if (!findings.success) return json({ error: "invalid_response" }, 502);
 
-        return json({ result: { evidence: "youtube_video", findings: findings.data } });
+        return json({ result: { evidence: "youtube_video", findings: findings.data, ...(report && { report }) } });
       } catch {
         return timeout.aborted ? json({ error: "timed_out" }, 504) : json({ error: "provider_error" }, 502);
       } }

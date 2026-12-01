@@ -23,11 +23,14 @@ const videoIds = z.array(youtubeVideoIdSchema).max(shortsVaultMaxVideos)
   .refine(ids => new Set(ids).size === ids.length, { message: "duplicate video" });
 
 // Google API 키·OpenAI·Anthropic 키 모양, 비밀 헤더 이름이 들어 있으면 저장하지 않는다.
-const secretShapes = [/AIza[0-9A-Za-z_-]{35}/, /\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}/, /x-goog-api-key/i, /-----BEGIN [A-Z ]*PRIVATE KEY-----/];
-export const hasShortsVaultSecret = (document: unknown) => {
-  const raw = JSON.stringify(document);
-  return secretShapes.some(shape => shape.test(raw));
-};
+// sk-는 글자·숫자 바로 뒤가 아니면 잡는다(밑줄·하이픈·따옴표·공백 뒤 포함). \b는 "_sk-"를 놓쳐서 바꿨다(Tester b7a5264 검수 ①, 주인님 지시).
+const secretShapes = [/AIza[0-9A-Za-z_-]{35}/, /(?<![A-Za-z0-9])sk-(?:ant-)?[A-Za-z0-9_-]{20,}/, /x-goog-api-key/i, /-----BEGIN [A-Z ]*PRIVATE KEY-----/];
+// 문서 안의 글 값과 키 이름을 원래 글 그대로 하나씩 검사한다. JSON 문자열로 바꾸면 줄바꿈이 "\\n"(글자 n)이 되어
+// 줄바꿈·탭 바로 뒤의 sk- 키를 놓쳤다(Tester 12c096a 검수).
+const vaultStrings = (value: unknown): string[] => typeof value === "string" ? [value]
+  : Array.isArray(value) ? value.flatMap(vaultStrings)
+    : value && typeof value === "object" ? Object.entries(value).flatMap(([key, item]) => [key, ...vaultStrings(item)]) : [];
+export const hasShortsVaultSecret = (document: unknown) => vaultStrings(document).some(text => secretShapes.some(shape => shape.test(text)));
 
 const timedPrompt = shortsScenePromptsBatchResult.shape.generation.shape.prompts.element;
 const bgmPrompt = shortsBgmPromptResult.shape.generation.omit({ kind: true, durationSec: true });

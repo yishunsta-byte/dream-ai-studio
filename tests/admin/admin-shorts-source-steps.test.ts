@@ -180,7 +180,9 @@ describe("P1-08 원본 ①② 경계", () => {
     expect(analyze).toContain("JSON.stringify({ urls: targets.map(target => target.url), authorized: true })");
     expect(analyze).toContain("shortsMultiAnalysisResultSchema.safeParse(body.result)");
     expect(analyze).toContain("!consent");
-    for (const source of [data, search, analyze]) {
+    // P1-08-SHORTS-ORIGINAL-REPORT-S4-UI(배정 1): ②의 메타데이터 추정은 셸의 공용 통신 파일(shorts-client) 하나만 쓴다. 셸 상태·탭 저장·보관함 파일은 여전히 쓰지 않는다.
+    expect(analyze).toContain('import { replyMessage, requestMetadataEstimate, type Reply } from "../shorts-original/shorts-client";');
+    for (const source of [data, search, analyze.replace('from "../shorts-original/shorts-client"', "")]) {
       expect(source).not.toMatch(/from "[^"]*shorts-original|localStorage|sessionStorage|indexedDB/);
       expect(source).not.toMatch(/console\.(log|info|warn|error)/);
     }
