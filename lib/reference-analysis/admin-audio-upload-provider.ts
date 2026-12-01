@@ -23,6 +23,15 @@ function safeSession(raw: string | null) {
   } catch { return null; }
 }
 
+// 같은 SHA-256을 나타내는 원시 바이트의 Base64, 16진수, 소문자 16진수 문자열의 Base64를 허용한다.
+// 운영에서는 invalid_provider_file이 확인됐고, 해시 표기 차이로 같은 오류가 나는 경우는 대역 시험에서 재현했다.
+export function sameSha256(providerHash: string, ownBase64: string) {
+  const hex = Buffer.from(ownBase64, "base64").toString("hex");
+  if (hex.length !== 64) return false;
+  const value = providerHash.trim();
+  return value === ownBase64 || value.toLowerCase() === hex || value === Buffer.from(hex, "utf8").toString("base64");
+}
+
 function sameMime(expected: string, actual: string) {
   return actual === expected || (expected === "audio/wav" && actual === "audio/x-wav") ||
     (expected === "audio/mp4" && actual === "audio/x-m4a") || (expected === "audio/aac" && actual === "audio/x-aac") ||
@@ -80,7 +89,7 @@ export function createAdminAudioUploadProvider(send: typeof fetch = fetch) {
           if (!parsed.success) throw new AudioUploadError("invalid_provider_file");
           const file = parsed.data;
           if (file.name !== name || file.uri !== uri || !sameMime(audio.mime, file.mimeType) || Number(file.sizeBytes) !== audio.sizeBytes ||
-              (file.sha256Hash && file.sha256Hash !== audio.sha256)) throw new AudioUploadError("invalid_provider_file");
+              (file.sha256Hash && !sameSha256(file.sha256Hash, audio.sha256))) throw new AudioUploadError("invalid_provider_file");
           if (file.state === "ACTIVE") return { fileUri: uri, mime: audio.mime };
           if (file.state === "FAILED") throw new AudioUploadError("provider_error");
           await delay(2500, undefined, { signal: preparation });
