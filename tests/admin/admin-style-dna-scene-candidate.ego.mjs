@@ -74,6 +74,7 @@ const wrapper = String.raw`(() => {
       // 장면 목록 실패 흉내: "503"(unlinked)·"500"(failed)은 바로, "hold503"은 releaseScenes()까지 붙잡았다가 503
       const sceneFault = S.scenesQueue.shift();
       if (sceneFault === "hold503") await new Promise((resolve) => { S.releaseScenes = resolve; });
+      if (["401", "403", "404", "422"].includes(sceneFault)) return json({ code: "fault" }, Number(sceneFault));
       if (sceneFault) return json({ code: "fault" }, sceneFault === "500" ? 500 : 503);
       if (S.hold[id]) { delete S.hold[id]; await new Promise((resolve) => { S.release[id] = resolve; }); S.log.push({ method: "LATE", path: url.pathname }); }
       return json(view(id), 200);
@@ -264,6 +265,34 @@ try {
     await until((SCENE) => !!eval(SCENE) && !eval(SCENE).disabled, "P1 scenes ok", SCENE);
     await settle(200);
     assert.equal(await page.evaluate((SCENE) => document.activeElement === eval(SCENE), SCENE), true, "성공하면 장면 칸으로 초점");
+    // 503 → 다시 불러오기가 401·403·404·422(한도)면 단추가 사라지므로 패널 안 실패 안내에 초점(Design msg_7796092c05c2, Tester msg_35e04812acf6)
+    let af;
+    for (const [code, message] of [["401", "로그인이 끝났어요. 다시 로그인해 주세요."], ["403", "이 프로젝트의 장면을 볼 권한이 없어요."],
+      ["404", "그 프로젝트를 찾지 못했어요."], ["422", "장면이 너무 많아 이 화면에서 고를 수 없어요."]]) {
+      await typeInto(PROJECT, P3);
+      await until((SCENE) => !!eval(SCENE) && !eval(SCENE).disabled, "P3 before " + code, SCENE);
+      await page.evaluate((code) => { window.__scene.scenesQueue = ["503", code]; }, code);
+      await typeInto(PROJECT, P1);
+      await until((SRETRY) => !!eval(SRETRY), "scene retry " + code, SRETRY);
+      const sg = await sceneGets();
+      await press("장면 목록 다시 불러오기", PANEL);
+      await until(([PANEL, message]) => eval(PANEL).innerText.includes(message), "scene " + code, [PANEL, message]);
+      await settle(200);
+      af = await page.evaluate((PANEL) => { const a = document.activeElement; return { inPanel: eval(PANEL).contains(a), tag: a?.tagName, role: a?.getAttribute("role"), text: a?.textContent.trim() }; }, PANEL);
+      assert.deepEqual(af, { inPanel: true, tag: "P", role: "alert", text: message }, `장면 ${code}이면 실패 안내에 초점`);
+      assert.equal(await page.evaluate((SRETRY) => !eval(SRETRY), SRETRY), true, `장면 ${code}이면 다시 불러오기 단추 없음`);
+      assert.equal(await sceneGets(), sg + 1, `장면 ${code}: 다시 불러오기 GET 1회`);
+    }
+    // 503 → 다시 불러오기 200이지만 장면 제작 단계가 닫힌 프로젝트(P2): 장면 칸이 잠기므로 잠금 안내에 초점
+    await page.evaluate(() => { window.__scene.scenesQueue = ["503"]; });
+    await typeInto(PROJECT, P2);
+    await until((SRETRY) => !!eval(SRETRY), "scene retry locked", SRETRY);
+    await press("장면 목록 다시 불러오기", PANEL);
+    await until((PANEL) => /이 프로젝트는 지금 장면 후보를 올릴 수 없어요/.test(eval(PANEL).innerText), "scene locked", PANEL);
+    await settle(200);
+    af = await page.evaluate((PANEL) => { const a = document.activeElement; return { inPanel: eval(PANEL).contains(a), tag: a?.tagName, locked: /장면 후보를 올릴 수 없어요/.test(a?.textContent ?? "") }; }, PANEL);
+    assert.deepEqual(af, { inPanel: true, tag: "P", locked: true }, "잠긴 프로젝트면 잠금 안내에 초점");
+    assert.equal(await page.evaluate((SCENE) => eval(SCENE).disabled, SCENE), true, "잠긴 프로젝트의 장면 칸은 잠김");
     assert.deepEqual(await posts(), [], "장면 다시 불러오기 내내 등록 POST 0");
     await mark(`[...(${PANEL}).querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "장면 후보 등록 닫기")`, "Enter");
     await until((PANEL) => !eval(PANEL), "panel closed 0c", PANEL);

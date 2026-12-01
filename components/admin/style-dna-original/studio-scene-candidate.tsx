@@ -47,6 +47,8 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   const [scenesReloading, setScenesReloading] = useState(false);
   const sceneField = useRef<HTMLSelectElement>(null);
   const sceneRetry = useRef<HTMLButtonElement>(null);
+  const sceneAlert = useRef<HTMLParagraphElement>(null);
+  const sceneLocked = useRef<HTMLParagraphElement>(null);
   const sceneFocus = useRef(false);
   const projectFocus = useRef(false);
   // 결과를 모르는 요청을 되살리면 그 프로젝트·장면도 같이 되살린다(확인 뒤 같은 자리에서 이어 고를 수 있게)
@@ -100,7 +102,9 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
   useEffect(() => {
     if (!sceneFocus.current || scenesReloading || scenes === null) return;
     sceneFocus.current = false;
-    (scenes.kind === "ok" ? sceneField.current : scenes.kind === "unlinked" || scenes.kind === "failed" ? sceneRetry.current : null)?.focus();
+    // 고를 수 있으면 장면 칸, 기획·단계 잠금이면 그 안내, 다시 불러올 수 있는 실패면 단추, 그 밖(401·403·404·한도)은 실패 안내(Design msg_7796092c05c2).
+    const reloadable = scenes.kind === "unlinked" || scenes.kind === "failed";
+    (scenes.kind === "ok" ? (writeGate(scenes.view) ? sceneField.current : sceneLocked.current) : reloadable ? sceneRetry.current : sceneAlert.current)?.focus();
   }, [scenes, scenesReloading]);
   const loadScenes = (project: string) => {
     // 새 요청마다 번호를 올려, 먼저 보낸 다른 프로젝트의 늦은 응답이 지금 고른 프로젝트 화면을 덮지 못하게 한다.
@@ -183,11 +187,11 @@ export function StudioSceneCandidate({ recordId, testId, n, onClose }: Props) {
             <option value="">{scenes === null ? "불러오는 중…" : !view ? "장면을 읽지 못했어요" : view.scenes.length ? "장면을 고르세요" : "장면이 없어요"}</option>
             {view?.scenes.map(item => <option key={item.id} value={item.id}>장면 {item.position}{item.selectedVersion ? ` · 지금 고른 결과 버전 ${item.selectedVersion.version}` : " · 고른 결과 없음"}</option>)}
           </select></label>}
-        {scenes && scenes.kind !== "ok" && <p className={t.error} role="alert">{scenesReloading ? "장면 목록을 다시 불러오고 있어요…" : scenesText[scenes.kind]}</p>}
+        {scenes && scenes.kind !== "ok" && <p ref={sceneAlert} tabIndex={-1} className={t.error} role="alert">{scenesReloading ? "장면 목록을 다시 불러오고 있어요…" : scenesText[scenes.kind]}</p>}
         {scenes && (scenes.kind === "unlinked" || scenes.kind === "failed") && projectId && !locked &&
           <button ref={sceneRetry} type="button" className={r.ghost} aria-disabled={scenesReloading} aria-busy={scenesReloading} onClick={() => void reloadScenes()}>
             {scenesReloading && <Loader2 size={14} className={r.spin} aria-hidden />}장면 목록 다시 불러오기</button>}
-        {view && !open && <p className={t.error} role="alert">이 프로젝트는 지금 장면 후보를 올릴 수 없어요. 기획 승인과 장면 제작 단계(시작 전·진행 중)를 확인해 주세요.</p>}
+        {view && !open && <p ref={sceneLocked} tabIndex={-1} className={t.error} role="alert">이 프로젝트는 지금 장면 후보를 올릴 수 없어요. 기획 승인과 장면 제작 단계(시작 전·진행 중)를 확인해 주세요.</p>}
         <label className={r.consent}><input type="checkbox" checked={agree} disabled={locked || !scene} onChange={event => setAgree(event.target.checked)} />
           <span>이 이미지를 {projectTitle || "고른 프로젝트"}의 비공개 자료로 저장하고 {scene ? `장면 ${scene.position}` : "고른 장면"}의 후보로 올리는 데 동의해요.</span></label>
       </>}
