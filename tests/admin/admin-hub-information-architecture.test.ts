@@ -54,6 +54,12 @@ describe("admin hub information architecture", () => {
     expect(html).toContain('<h2 id="admin-manual-heading" tabindex="-1">사용매뉴얼</h2>');
     expect(html).toContain("Gemini API연동");
     expect(html).toContain("플랫폼 이용 방법");
+    // 사용매뉴얼 업로드 안내는 실제 화면 한도와 같다(이미지 선택 32 MiB·주소 64 MiB, 오디오 FLAC·바로 분석 4 MiB·보호 업로드 100 MiB).
+    expect(html).toContain("JPG·PNG·WebP 파일을 최대 32 MiB까지 선택하거나 지원하는 공개 이미지의 직접 주소를 입력하세요. 주소로 가져오는 이미지는 최대 64 MiB까지 지원해요.");
+    expect(html).toContain("4 MiB가 넘는 파일은 분석용 사본으로 바꿔 보내요.");
+    expect(html).toContain("MP3·WAV·M4A·FLAC 파일을 선택하고 자동 판별, 음성, 음악 중 하나를 고르세요.");
+    expect(html).toContain("보호 업로드 한도는 100 MiB예요.");
+    expect(html).not.toMatch(/MP3·WAV·M4A를 4 MiB 이내로|PNG·JPG·WebP를 4 MiB 이내로/);
   });
 
 

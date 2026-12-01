@@ -1,24 +1,30 @@
 import { Card } from "@/components/ui/primitives";
 import { UPLOAD_SIZE_LIMIT_LABEL, URL_SIZE_LIMIT_LABEL } from "./admin-reference-analysis-model";
+import { styleDnaImageSelectionMiB } from "./style-dna-image-upload";
+import { adminAudioUploadLimit } from "@/lib/reference-analysis/admin-audio-upload-contract";
 import styles from "./admin.module.css";
+
+// 한도는 실제 화면이 쓰는 상수에서 가져온다(Design P1-06-ADMIN-MANUAL-UPLOAD-DESIGN-1201 문안).
+const imagePickLabel = `${styleDnaImageSelectionMiB} MiB`;
+const audioProtectedLabel = `${adminAudioUploadLimit / (1024 * 1024)} MiB`;
 
 const programs = [
   {
     id: "admin-style-dna",
     title: "이미지 분석",
     steps: [
-      `PNG·JPG·WebP를 ${UPLOAD_SIZE_LIMIT_LABEL} 이내로 올리거나 지원하는 공개 이미지의 직접 URL(${URL_SIZE_LIMIT_LABEL} 이내)을 입력하세요.`,
-      "분석 권리와 Gemini 전송 동의를 확인한 뒤 이미지 분석 실행을 누르세요.",
-      "스타일 리포트에서 색감·조명·구도와 한영 이미지 생성 프롬프트를 확인하세요.",
+      `JPG·PNG·WebP 파일을 최대 ${imagePickLabel}까지 선택하거나 지원하는 공개 이미지의 직접 주소를 입력하세요. 주소로 가져오는 이미지는 최대 ${URL_SIZE_LIMIT_LABEL}까지 지원해요.`,
+      `${UPLOAD_SIZE_LIMIT_LABEL}가 넘는 파일은 분석용 사본으로 바꿔 보내요. 분석 권리와 Gemini 전송 동의를 확인한 뒤 이미지 분석을 실행하세요.`,
+      "리포트에서 색감·조명·구도와 한국어·영어 이미지 생성 프롬프트를 확인하세요.",
     ],
   },
   {
     id: "admin-music-analysis",
     title: "음악 분석",
     steps: [
-      `MP3·WAV·M4A를 ${UPLOAD_SIZE_LIMIT_LABEL} 이내로 올리세요.`,
-      "오디오 분석 실행 버튼을 누르세요.",
-      "장르·악기·추정 템포·구간을 확인하고 Suno용 프롬프트를 복사하세요.",
+      "MP3·WAV·M4A·FLAC 파일을 선택하고 자동 판별, 음성, 음악 중 하나를 고르세요.",
+      `파일이 ${UPLOAD_SIZE_LIMIT_LABEL} 이하이고 사용자 컨텍스트와 특별 요청이 모두 비어 있으면 바로 분석해요. 파일이 ${UPLOAD_SIZE_LIMIT_LABEL}를 넘거나 두 입력 중 하나라도 적으면 보호 업로드가 필요해요. 보호 업로드 한도는 ${audioProtectedLabel}예요.`,
+      "Gemini 전송 동의를 확인하고 분석을 실행하세요. 음성에서는 화자별 내용과 회의 요약을, 음악에서는 장르·악기·추정 템포와 Suno용 프롬프트를 확인하세요.",
     ],
   },
   {
