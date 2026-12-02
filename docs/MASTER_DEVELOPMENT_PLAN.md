@@ -10,6 +10,12 @@
 
 ### 진행 상황과 담당
 
+#### 2026-12-02 운영 반영
+
+- `8dcbb4d5`를 운영에 배포했다. 보호 오디오 분석의 응답 검증 단계 기록과 쇼츠 상세 보고서 S2를 반영했다. 쇼츠 직접 분석은 출력 상한 8,192와 기존 취소·시간 제한을 적용한다.
+- 관리자·분석 시험 1,250건 통과, 95건 조건부 건너뜀. 변경 파일 린트와 운영 빌드·타입·산출물 검사를 통과했다. 로그인 응답과 관리자 경로의 비인증 접근 차단도 확인했다.
+- 후속 운영 검증은 오디오 추가 분석과 쇼츠 단건·묶음 분석이다. [상황진행표 인수인계](handoffs/STATUS-DIAGNOSIS-HANDOFF.md)
+
 #### 현재 개발 상태와 남은 작업 · 2026-11-25 04:00 KST
 
 **이미지 렌즈·초점 거리 격리 합본 검수 통과.** Front `msg_6a1fd0541f65`의 `ddfa570`와 Backend `e530c4c`를 운영 `82263a9` 위에 합친 `961e4ae2fdf603f72b80ba7128ca65473b662ed8`의 7경로는 객체·모드가 원본과 일치한다. 관련 시험 768건과 빌드 검사를 통과했다. 합성 브라우저에서 폭 320·390·1280·1574px의 렌즈·초점 거리 추정 표시, 근거 안내, 값이 없는 경우의 대시를 확인했다. 격리 검수의 운영 기준은 `82263a9`였다. [Front 보고](D:/starwork/review-scratch/style-dna-lens-focus-estimate-display-front-1125/report.md). [합본 시험](D:/starwork/review-scratch/master-style-dna-lens-focus-combined-1125/focus.log). [브라우저 검수](D:/starwork/review-scratch/master-style-dna-lens-focus-combined-1125/fixture-browser.log).

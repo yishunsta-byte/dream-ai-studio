@@ -25,6 +25,12 @@ h2,h3,h4{scroll-margin-top:18px;line-height:1.35;letter-spacing:-.025em}h2{font-
 <p>은영 본인이 흩어진 참고 자료, 프롬프트, 고정 캐릭터, 원본, 제작 결과와 수정 이력을 프로젝트별로 관리한다. 작품을 검수해 필요한 파일과 제출 증빙을 내보내고, 고른 완성본을 공개 웹사이트에 전시해 광고·제휴·브랜드 협업·제작 의뢰·강의에 활용한다.</p>
 <p>1차 성공 기준은 <strong>선택한 주제의 실제 자료 1건으로 일반 쇼츠 1편을 완성</strong>하는 것이다. 주제·대상·전달할 메시지부터 기획, 장면 제작, 승인, 9:16 내보내기와 재생까지 진행한다. 요청한 수정 누락 0건과 기존 제작 방식 대비 작업시간을 기록한다.</p>
 <h3 id="detail-진행">진행 상황과 담당</h3>
+<p>#### 2026-12-02 운영 반영</p>
+<ul>
+<li><code>8dcbb4d5</code>를 운영에 배포했다. 보호 오디오 분석의 응답 검증 단계 기록과 쇼츠 상세 보고서 S2를 반영했다. 쇼츠 직접 분석은 출력 상한 8,192와 기존 취소·시간 제한을 적용한다.</li>
+<li>관리자·분석 시험 1,250건 통과, 95건 조건부 건너뜀. 변경 파일 린트와 운영 빌드·타입·산출물 검사를 통과했다. 로그인 응답과 관리자 경로의 비인증 접근 차단도 확인했다.</li>
+<li>후속 운영 검증은 오디오 추가 분석과 쇼츠 단건·묶음 분석이다. [상황진행표 인수인계](handoffs/STATUS-DIAGNOSIS-HANDOFF.md)</li>
+</ul>
 <p>#### 현재 개발 상태와 남은 작업 · 2026-11-25 04:00 KST</p>
 <p><strong>이미지 렌즈·초점 거리 격리 합본 검수 통과.</strong> Front <code>msg_6a1fd0541f65</code>의 <code>ddfa570</code>와 Backend <code>e530c4c</code>를 운영 <code>82263a9</code> 위에 합친 <code>961e4ae2fdf603f72b80ba7128ca65473b662ed8</code>의 7경로는 객체·모드가 원본과 일치한다. 관련 시험 768건과 빌드 검사를 통과했다. 합성 브라우저에서 폭 320·390·1280·1574px의 렌즈·초점 거리 추정 표시, 근거 안내, 값이 없는 경우의 대시를 확인했다. 격리 검수의 운영 기준은 <code>82263a9</code>였다. [Front 보고](D:/starwork/review-scratch/style-dna-lens-focus-estimate-display-front-1125/report.md). [합본 시험](D:/starwork/review-scratch/master-style-dna-lens-focus-combined-1125/focus.log). [브라우저 검수](D:/starwork/review-scratch/master-style-dna-lens-focus-combined-1125/fixture-browser.log).</p>
 <p><strong>CMD-20261125-011 · 이미지 운영 반영과 실제 분석 승인.</strong> Front <code>msg_454b6967913c</code>로 주인님의 <code>961e4ae</code> 운영 반영, 실제 이미지 분석 1회, 이후 이미지 모델 선택지 확장 지시를 전달받았다. <code>P1-06-STYLE-DNA-LENS-FOCUS-PRODUCTION</code>에서 Front가 직전 원격 <code>master</code>를 <code>82263a9</code>로 다시 대조하고 <code>961e4ae</code>만 일반 푸시한다. 실제 운영 배포가 같은 SHA로 확인되면 허용된 시험 이미지로 분석을 한 번 수행한다. 모델 선택지 확장은 후속 작업이며 목표 프롬프트 설정만 확장하고 실제 시험 생성의 Gemini 경로를 유지한다.</p>
