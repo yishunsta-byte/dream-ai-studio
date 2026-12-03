@@ -73,8 +73,10 @@ const publishedTask = { id: "LEGACY-01", title: "Controller 기존 착수", role
   program: "image", dependencies: [], state: "active", priority: "P2", revision: 0 };
 const publishedRequest = { id: "HUMAN-EXISTING", task: publishedTask.id, title: "기존 관리자 요청", role: "admin", type: "execution",
   source: "controller", status: "open", revision: 0 };
+const progress = { summary: "8dcbb4d5 배포 완료, 남은 범위: 실분석 1회 승인", at: "2026-12-02T09:00:00.000Z", resolution: "REPORTED" };
+const publishedProgress = { ...publishedRequest, id: "HUMAN-PROGRESS", title: "진행 요청 등록 제목", status: "active", latest: progress };
 const publishedRows = {
-  work: { tasks: [publishedTask], requests: [publishedRequest] },
+  work: { tasks: [publishedTask], requests: [publishedRequest, publishedProgress] },
   history: { [publishedRequest.id]: [{ item: publishedRequest.id, actor: "Controller", action: "HUMAN_REQUEST",
     at: new Date().toISOString(), detail: "실행 범위 확인" }] },
   "doc:guide": { entry: project.documents[0], content: note, version: createHash("sha256").update(note).digest("hex"),
@@ -93,6 +95,13 @@ database.prepare("INSERT INTO tasks VALUES (?,?,?,?,?)").run("LEGACY-01", "RUNNI
 database.prepare("INSERT INTO requests VALUES (?,?,?)").run("HUMAN-EXISTING", "OPEN", JSON.stringify({
   task: "LEGACY-01", category: "MANUAL_ACTION", summary: "기존 관리자 요청", scope: "시험", resume: "검수 결과 확인",
 }));
+database.prepare("INSERT INTO requests VALUES (?,?,?)").run("HUMAN-PROGRESS", "REPORTED", JSON.stringify({
+  task: "LEGACY-01", category: "AUTHORIZATION", summary: "진행 요청 등록 제목", scope: "시험", resume: "승인 수신",
+}));
+for (const [sequence, kind, timestamp, summary, data] of [
+  [1, "HUMAN_REQUEST", "2026-12-01T17:36:46.104Z", "진행 요청 등록 제목", { request: "HUMAN-PROGRESS" }],
+  [2, "HUMAN_ANSWER", progress.at, progress.summary, { request: "HUMAN-PROGRESS", command: "CMD-1", evidence: "msg_fixture", resolution: "REPORTED" }],
+]) database.prepare("INSERT INTO events VALUES (?,?,?,?,?,?,?)").run(sequence, "e" + sequence, timestamp, kind, null, summary, JSON.stringify(data));
 database.close();
 
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -167,6 +176,14 @@ try {
   const forbiddenPage = await call(base + "/guidelines?project=dream&doc=guide", cookies.outsider, 404);
   assert.ok(!forbiddenPage.text.includes("기본 지침"));
   await call(api.replace("/dream", "/other") + "/document/guide", cookies.owner, 404);
+  // 최근 처리: 마지막 관리자 답변을 상세 첫 항목으로, 등록 당시 제목과 ID는 그대로. 답변 없는 요청과 이전 발행본은 항목 없이 표시.
+  const progressPage = (await get(base + "/requests?project=dream&request=HUMAN-PROGRESS")).text;
+  const latestAt = progressPage.indexOf("<dt>최근 처리</dt>");
+  assert.ok(latestAt > 0 && latestAt < progressPage.indexOf("<dt>요청 ID</dt>"), "최근 처리가 상세 첫 항목");
+  assert.ok(progressPage.includes(progress.summary) && progressPage.includes("중간 보고") && progressPage.includes("진행 요청 등록 제목"));
+  assert.deepEqual((await get(api + "/request/HUMAN-PROGRESS")).json().item.latest, progress);
+  assert.ok(!(await get(base + "/requests?project=dream&request=HUMAN-EXISTING")).text.includes("<dt>최근 처리</dt>"));
+  assert.equal((await get(api + "/request/HUMAN-EXISTING")).json().item.latest, undefined);
   if (published) {
     assert.match((await get(base + "/overview")).text, /Controller 발행/);
     assert.match((await get(base + "/active")).text, /Controller 기존 착수/);

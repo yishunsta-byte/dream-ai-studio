@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ProtectedContent, SessionBoundary } from "@/components/auth/session-boundary";
 import { Card, StatusPill } from "@/components/ui/primitives";
-import { applyFilters, byTab, deployLabels, devDocsPath, requestLabels, requestStates, tabs, taskLabels,
+import { answerLabels, applyFilters, byTab, deployLabels, devDocsPath, requestLabels, requestStates, tabs, taskLabels,
   type Filters, type History, type Tab, type Task, type WorkRequest } from "@/lib/dev-docs/model";
 import type { DocumentSource, ProjectView } from "@/lib/dev-docs/projects";
 import { readDocument, readHistory, readWork, type DevDocsAccess } from "@/lib/dev-docs/read";
@@ -149,10 +149,15 @@ function TaskDetail({ project, task, requests, entries, writable }: { project: P
     {writable && <details><summary>연결 요청 등록</summary><RequestForm project={project} task={task} /></details>}
   </Card>;
 }
+function latestAnswer({ summary, at, resolution }: NonNullable<WorkRequest["latest"]>) {
+  const label = resolution && Object.hasOwn(answerLabels, resolution) ? answerLabels[resolution as keyof typeof answerLabels] : "관리자 답변";
+  return `${label} · ${time(at)}\n${summary}`;
+}
 function RequestDetail({ project, request, entries, writable }: { project: ProjectView; request: WorkRequest; entries: History[]; writable: boolean }) {
   return <Card className={styles.panel}>
     <h2>{request.title}</h2>
     <Facts items={[
+      ...(request.latest ? [["최근 처리", latestAnswer(request.latest)]] as [string, ReactNode][] : []),
       ["요청 ID", request.id], ["연결 작업", <Link href={path("overview", project.id, { task: request.task })}>{request.task}</Link>],
       ["유형", requestLabels[request.type]], ["상태", requestStates[request.status]], ["처리 역할", roleLabel(project, request.role)],
       ["요청자", request.requester], ["처리자", request.actor], ["대상과 범위", request.scope], ["다음 확인", request.next],

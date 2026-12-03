@@ -22,6 +22,9 @@ export const requestStates = {
   open: "대기", active: "처리 중", verified: "처리 완료", rejected: "반려", conflict: "충돌",
 } as const;
 export const deployLabels = { local: "로컬", pending: "미배포", deployed: "배포 완료" } as const;
+export const answerLabels = { REPORTED: "중간 보고", VERIFIED: "처리 완료", ANSWERED: "답변", REJECTED: "반려", DEFERRED: "보류" } as const;
+/** Controller의 마지막 관리자 답변. 이전 발행본에는 없으므로 선택 항목이다. */
+export type LatestAnswer = { summary: string; at: string; resolution?: string };
 export const id = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,95}$/i);
 const short = z.string().trim().min(1).max(200);
 const note = z.string().trim().min(1).max(2000);
@@ -56,7 +59,7 @@ export type WorkRequest = {
   id: string; task: string; type: keyof typeof requestLabels; role: string; title: string; scope: string; next: string;
   status: keyof typeof requestStates; revision: number; created: string | null; updated: string | null; requester?: string;
   document?: string; base?: string; proposed?: string; evidence?: string; actor?: string;
-  source: "controller" | "manual"; originalState?: string;
+  source: "controller" | "manual"; originalState?: string; latest?: LatestAnswer;
 };
 export type History = { item: string; action: string; actor: string; at: string; detail: string };
 export type Filters = { role?: string; program?: string; state?: string; days?: string; q?: string };

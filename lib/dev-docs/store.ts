@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { DevDocsError, type Actor, type History, type Operation, type Packet, type Task, type TaskState, type WorkRequest } from "./model";
+import { DevDocsError, type Actor, type History, type LatestAnswer, type Operation, type Packet, type Task, type TaskState, type WorkRequest } from "./model";
 import { controlDirectory, documentSource, markdownVersion, type Project } from "./projects";
 
 type JsonRow = { data: string };
@@ -77,12 +77,16 @@ class DevDocsStore {
     if (!this.project.controller) return [];
     const events = this.db.prepare(`SELECT timestamp,kind,summary,data,task FROM events WHERE kind IN ('HUMAN_REQUEST','HUMAN_ANSWER')
       ORDER BY sequence`).all() as LegacyEvent[];
-    const stamps = new Map<string, { created?: string; updated?: string; evidence?: string; actor?: string }>();
+    const stamps = new Map<string, { created?: string; updated?: string; evidence?: string; actor?: string; latest?: LatestAnswer }>();
     for (const event of events) {
       const data = JSON.parse(event.data);
       if (typeof data.request !== "string") continue;
       const previous = stamps.get(data.request);
-      stamps.set(data.request, { created: previous?.created ?? event.timestamp, updated: event.timestamp, evidence: note(data.evidence), actor: note(data.command) });
+      // 이벤트는 sequence 순이라 마지막 HUMAN_ANSWER가 최근 처리다. 요약이 빈 답변은 이전 요약을 지우지 않는다.
+      const summary = event.kind === "HUMAN_ANSWER" ? note(event.summary).trim() : "";
+      const latest = summary ? { summary, at: event.timestamp, ...(note(data.resolution) && { resolution: note(data.resolution) }) } : previous?.latest;
+      stamps.set(data.request, { created: previous?.created ?? event.timestamp, updated: event.timestamp, evidence: note(data.evidence),
+        actor: note(data.command), ...(latest && { latest }) });
     }
     return (this.db.prepare("SELECT request,status,card FROM requests").all() as LegacyRequest[]).map((row): WorkRequest => {
       const card = JSON.parse(row.card);
@@ -92,6 +96,7 @@ class DevDocsStore {
         title: note(card.summary) || row.request, scope: [note(card.scope), note(card.procedure)].filter(Boolean).join("\n"), next: note(card.resume),
         status: legacyRequestStates[row.status] ?? "open", revision: 0, created: stamp?.created ?? null, updated: stamp?.updated ?? null,
         evidence: stamp?.evidence, actor: stamp?.actor, source: "controller", originalState: row.status,
+        ...(stamp?.latest && { latest: stamp.latest }),
       };
     });
   }
