@@ -59,8 +59,19 @@ describe("protected audio response failure diagnostics", () => {
     ["envelope_json", () => new Response("private unstructured body"), {}],
     ["envelope", () => candidate("MAX_TOKENS", "private text"), { finishReason: "MAX_TOKENS" }],
     ["envelope", () => candidate("private-unknown-reason", "private text"), {}],
+    ["envelope", () => candidate("MALFORMED_RESPONSE", "private text"), { finishReason: "MALFORMED_RESPONSE" }],
+    ["envelope", () => candidate("PROHIBITED_CONTENT", "private text"), { finishReason: "PROHIBITED_CONTENT" }],
     ["result_json", () => candidate("STOP", "private malformed text"), {}],
     ["result_schema", () => candidate("STOP", '{"report":["private value"]}'), {}],
+    // 출력 상한·생각 토큰 판정: 토큰 수는 0 이상 정수만 남기고 다른 사용량 값과 본문은 남기지 않는다.
+    ["envelope", () => Response.json({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: '{"report":"private' }] } }],
+      usageMetadata: { promptTokenCount: 812, candidatesTokenCount: 1210, thoughtsTokenCount: 8790, totalTokenCount: 10812,
+        cachedContentTokenCount: 3, promptTokensDetails: [{ modality: "AUDIO", tokenCount: 800 }] } }),
+    { finishReason: "MAX_TOKENS", promptTokenCount: 812, candidatesTokenCount: 1210, thoughtsTokenCount: 8790, totalTokenCount: 10812 }],
+    ["result_json", () => Response.json({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "private malformed" }] } }],
+      usageMetadata: { candidatesTokenCount: 40, thoughtsTokenCount: -1, totalTokenCount: "private", promptTokenCount: 1.5 } }),
+    { candidatesTokenCount: 40 }],
+    ["envelope", () => Response.json({ usageMetadata: "private", candidates: [] }), {}],
   ] as const)("keeps invalid_response and records only fixed details for %s", async (stage, response, details) => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
@@ -69,6 +80,30 @@ describe("protected audio response failure diagnostics", () => {
         new AbortController().signal, send)).resolves.toEqual({ reason: "invalid_response" });
       expect(warning.mock.calls).toEqual([["admin_audio_file_response_rejected", { stage, ...details }]]);
       expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it("records an over-limit provider reply as too_large instead of empty_body", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const send = vi.fn<typeof fetch>().mockResolvedValueOnce(candidate("STOP", "x".repeat(2048)));
+      await expect(requestAudioReport(settings, file, schema, "private test guidance", 100,
+        new AbortController().signal, send, 1024)).resolves.toEqual({ reason: "invalid_response" });
+      expect(warning.mock.calls).toEqual([["admin_audio_file_response_rejected", { stage: "too_large" }]]);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it("does not record inline audio rejections", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const send = vi.fn<typeof fetch>().mockResolvedValueOnce(candidate("MAX_TOKENS", "private text"));
+      await expect(requestAudioReport(settings, { bytes: Buffer.from("RIFF"), mime: "audio/wav" } as never, schema,
+        "private test guidance", 100, new AbortController().signal, send)).resolves.toEqual({ reason: "invalid_response" });
+      expect(warning).not.toHaveBeenCalled();
     } finally {
       warning.mockRestore();
     }

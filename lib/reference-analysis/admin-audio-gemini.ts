@@ -16,14 +16,30 @@ const providerEnvelope = z.object({
     content: z.object({ parts: z.array(z.object({ text: z.string(), thought: z.boolean().optional() })).min(1) }),
   })).length(1),
 });
-const finishReasonSchema = z.enum(["STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "OTHER"]);
+// Gemini API 참조(generate-content, Candidate.finishReason)의 공식 값. 목록 밖 값은 기록하지 않는다.
+const finishReasonSchema = z.enum(["FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER",
+  "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_OTHER",
+  "NO_IMAGE", "IMAGE_RECITATION", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE",
+  "ESCALATION", "PUP_LIMITED_DISABLED", "CONTINUATION"]);
 const providerFinish = z.object({ candidates: z.tuple([z.object({ finishReason: finishReasonSchema })]) });
 type AudioFinishReason = z.infer<typeof finishReasonSchema>;
 type AudioProviderFailure = "provider_error" | "invalid_response" | "timed_out";
-type AudioResponseStage = "empty_body" | "envelope_json" | "envelope" | "result_json" | "result_schema" | "findings" | "credential";
+type AudioResponseStage = "empty_body" | "too_large" | "envelope_json" | "envelope" | "result_json" | "result_schema" | "findings" | "credential";
+// 거절 원인(출력 상한·생각 토큰) 판정용 토큰 수. 공급자 응답의 0 이상 정수만 옮기고 본문·키는 기록하지 않는다.
+const usageFields = ["promptTokenCount", "candidatesTokenCount", "thoughtsTokenCount", "totalTokenCount"] as const;
+type AudioUsage = Partial<Record<(typeof usageFields)[number], number>>;
 
-export function audioResponseRejected(stage: AudioResponseStage, finishReason?: AudioFinishReason) {
-  console.warn("admin_audio_file_response_rejected", { stage, ...(finishReason && { finishReason }) });
+function providerUsage(envelope: unknown): AudioUsage {
+  const usage = envelope && typeof envelope === "object" ? (envelope as { usageMetadata?: unknown }).usageMetadata : undefined;
+  if (!usage || typeof usage !== "object") return {};
+  return Object.fromEntries(usageFields.flatMap(field => {
+    const value = (usage as Record<string, unknown>)[field];
+    return Number.isSafeInteger(value) && (value as number) >= 0 ? [[field, value as number]] : [];
+  }));
+}
+
+export function audioResponseRejected(stage: AudioResponseStage, finishReason?: AudioFinishReason, usage: AudioUsage = {}) {
+  console.warn("admin_audio_file_response_rejected", { stage, ...(finishReason && { finishReason }), ...usage });
 }
 
 export async function requestAudioReport<Schema extends z.ZodType>(
@@ -46,15 +62,18 @@ export async function requestAudioReport<Schema extends z.ZodType>(
     if (!reply.ok) { void reply.body?.cancel().catch(() => undefined); return { reason: "provider_error" }; }
     raw = await readBounded(reply.body, responseLimit, signal);
   } catch { return { reason: signal.aborted ? "timed_out" : "provider_error" }; }
+  let usage: AudioUsage = {};
   const invalid = (stage: AudioResponseStage, finishReason?: AudioFinishReason) => {
-    if ("fileUri" in audio) audioResponseRejected(stage, finishReason);
+    if ("fileUri" in audio) audioResponseRejected(stage, finishReason, usage);
     return { reason: "invalid_response" as const };
   };
-  if (!raw) return invalid("empty_body");
+  // readBounded는 응답 상한을 넘으면 undefined를 돌려준다. 빈 본문과 구분해 기록한다.
+  if (!raw) return invalid("too_large");
   if (raw.length === 0) return signal.aborted ? { reason: "timed_out" } : invalid("empty_body");
   let stage: AudioResponseStage = "envelope_json";
   try {
     const envelope: unknown = JSON.parse(raw.toString("utf8"));
+    usage = providerUsage(envelope);
     const parsedResult = providerEnvelope.safeParse(envelope);
     if (!parsedResult.success) {
       if (signal.aborted) return { reason: "timed_out" };
