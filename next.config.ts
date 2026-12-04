@@ -55,6 +55,11 @@ const referenceAnalysisRuntime = [...analysisMedia, ...nextAppRouteRuntime];
 // The approved Markdown root is resolved at runtime. Turbopack also traces the
 // repository's render sources for that filesystem read. Keep them out of these functions.
 const devDocsTraceExcludes = ["./render/**/*"];
+// BACKEND-SHORTS-SETTINGS-500-1204: 운영에서 쇼츠 API 7개가 함수 실행 없이 /500이었다. 각자 다른 실행 시간
+// (120·40·35초)으로 따로 묶이는데 그 묶음에 Next 시작 런타임을 추적한 경로가 없었다. 다른 관리자 분석 경로와 같이 넣는다.
+const shortsRoutes = ["shorts-analysis", "shorts-bgm-prompt", "shorts-ideas", "shorts-metadata-analysis", "shorts-scene-prompt",
+  "shorts-script", "shorts-search"].map(name => `/api/admin/${name}`);
+const shortsRuntimeIncludes = Object.fromEntries(shortsRoutes.flatMap(route => [[route, nextAppRouteRuntime], [`${route}/route`, nextAppRouteRuntime]]));
 const config:NextConfig={reactStrictMode:true,poweredByHeader:false,
 async rewrites() {
   return { beforeFiles: [
@@ -83,6 +88,7 @@ outputFileTracingIncludes:{
   "/api/admin/style-dna/route": nextAppRouteRuntime,
   [styleDnaRefineRoute]: nextAppRouteRuntime,
   [`${styleDnaRefineRoute}/route`]: nextAppRouteRuntime,
+  ...shortsRuntimeIncludes,
 },outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,

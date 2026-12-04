@@ -40,6 +40,16 @@ describe("next.config: 프로젝트 밖 glob 없음",()=>{
   });
 });
 
+describe("next.config: 따로 묶이는 관리자 함수의 Next 시작 런타임",()=>{
+  // BACKEND-SHORTS-SETTINGS-500-1204: 쇼츠 API 7개가 운영에서 함수 실행 없이 /500. 두 빌드 키 모두 같은 런타임 목록을 싣는다.
+  it("쇼츠 API 7개는 webpack·turbopack 키 모두 style-dna와 같은 Next 시작 런타임을 추적한다",async()=>{
+    vi.resetModules();const includes=(await import("../next.config")).default.outputFileTracingIncludes as Record<string,string[]>;
+    const runtime=includes["/api/admin/style-dna"];expect(runtime.some(glob=>glob.includes("app-route.runtime.prod.js"))).toBe(true);
+    for(const name of ["shorts-analysis","shorts-bgm-prompt","shorts-ideas","shorts-metadata-analysis","shorts-scene-prompt","shorts-script","shorts-search"]){
+      expect(includes[`/api/admin/${name}`],name).toEqual(runtime);expect(includes[`/api/admin/${name}/route`],name).toEqual(runtime);}
+  });
+});
+
 describe("도구 위치는 실행할 때 앱 폴더에서 찾는다",()=>{
   it("환경 변수 > 앱 .tools/ffmpeg 실제 파일 > PATH 이름 순서는 그대로",async()=>{
     const tools=await import("@/lib/media/tools");expect(tools.mediaToolsFolder(app)).toBe(join(app,".tools","ffmpeg"));
