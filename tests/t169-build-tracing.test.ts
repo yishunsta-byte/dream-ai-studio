@@ -1,6 +1,6 @@
 // T-169: native tools never enter a Next server trace. The verifier names them on its own (also through a link or under
 // another name's folder), the config never writes a glob outside the project, and the tools folder is resolved at run time.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -47,6 +47,20 @@ describe("next.config: 따로 묶이는 관리자 함수의 Next 시작 런타�
     const runtime=includes["/api/admin/style-dna"];expect(runtime.some(glob=>glob.includes("app-route.runtime.prod.js"))).toBe(true);
     for(const name of ["shorts-analysis","shorts-bgm-prompt","shorts-ideas","shorts-metadata-analysis","shorts-scene-prompt","shorts-script","shorts-search"]){
       expect(includes[`/api/admin/${name}`],name).toEqual(runtime);expect(includes[`/api/admin/${name}/route`],name).toEqual(runtime);}
+  });
+  // BACKEND-ROUTE-RUNTIME-TRACE-ALL-1204: 같은 묶음의 다른 함수에 기대지 않도록, maxDuration을 선언한 모든 App Route를 확인한다.
+  it.each([["webpack",""],["turbopack","1"]])("maxDuration을 선언한 모든 App Route는 %s 키에 Next 시작 런타임을 싣는다",async(_tool,turbopack)=>{
+    vi.resetModules();vi.stubEnv("TURBOPACK",turbopack);
+    const includes=(await import("../next.config")).default.outputFileTracingIncludes as Record<string,string[]>;
+    const runtime=includes["/api/admin/style-dna"].filter(glob=>!glob.includes(".dream-reference-media"));
+    const routes=Object.keys(import.meta.glob("../app/api/**/route.ts",{query:"?raw",import:"default",eager:false}))
+      .filter(file=>/export const maxDuration\b/.test(readFileSync(resolve(file.replace("../","")),"utf8")))
+      .map(file=>file.replace("../app","").replace(/\/route\.ts$/,"").replace(/\[/g,"\\[").replace(/\]/g,"\\]"));
+    expect(routes.length).toBe(17);
+    for(const route of routes){
+      const keys=turbopack?[`${route}/route`]:[route,`${route}!(/**)`];
+      const value=keys.flatMap(key=>includes[key]??[]);
+      expect(runtime.filter(glob=>!value.includes(glob)),route).toEqual([]);}
   });
 });
 

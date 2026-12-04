@@ -60,6 +60,10 @@ const devDocsTraceExcludes = ["./render/**/*"];
 const shortsRoutes = ["shorts-analysis", "shorts-bgm-prompt", "shorts-ideas", "shorts-metadata-analysis", "shorts-scene-prompt",
   "shorts-script", "shorts-search"].map(name => `/api/admin/${name}`);
 const shortsRuntimeIncludes = Object.fromEntries(shortsRoutes.flatMap(route => [[route, nextAppRouteRuntime], [`${route}/route`, nextAppRouteRuntime]]));
+// BACKEND-ROUTE-RUNTIME-TRACE-ALL-1204: 같은 실행 시간 묶음의 다른 함수에 기대던 경로도 자기 추적에 런타임을 싣는다.
+// maxDuration을 선언한 모든 App Route가 Next 시작 런타임을 갖는지는 tests/t169-build-tracing.test.ts가 확인한다.
+const sharedRuntimeRoutes = ["/api/admin/music-semantic", "/api/admin/audio-uploads/\\[id\\]/chunks", "/api/admin/style-dna/\\[id\\]/test-image"];
+const sharedRuntimeIncludes = Object.fromEntries(sharedRuntimeRoutes.flatMap(route => [[route, nextAppRouteRuntime], [`${route}/route`, nextAppRouteRuntime]]));
 const config:NextConfig={reactStrictMode:true,poweredByHeader:false,
 async rewrites() {
   return { beforeFiles: [
@@ -82,13 +86,15 @@ outputFileTracingIncludes:{
   "/api/admin/analysis-credentials/route": nextAppRouteRuntime,
   "/api/admin/analysis-credentials/test": nextAppRouteRuntime,
   "/api/admin/analysis-credentials/test/route": nextAppRouteRuntime,
-  "/api/admin/audio-analysis": analysisMedia,
-  [audioCompletionRoute]: analysisMedia,
+  "/api/admin/audio-analysis": referenceAnalysisRuntime,
+  "/api/admin/audio-analysis/route": nextAppRouteRuntime,
+  [audioCompletionRoute]: referenceAnalysisRuntime,
   "/api/admin/style-dna": nextAppRouteRuntime,
   "/api/admin/style-dna/route": nextAppRouteRuntime,
   [styleDnaRefineRoute]: nextAppRouteRuntime,
   [`${styleDnaRefineRoute}/route`]: nextAppRouteRuntime,
   ...shortsRuntimeIncludes,
+  ...sharedRuntimeIncludes,
 },outputFileTracingExcludes:{
   "/admin": devDocsTraceExcludes,
   "/api/admin/render-queue": devDocsTraceExcludes,
