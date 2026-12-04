@@ -313,12 +313,25 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
     return styleDnaJson(response.body, response.status);
   }
 
+  // 생성 공급자: 생성기가 주입된 서버에서만 칸을 싣고, 소유자 키가 준비된 모델만 넣는다(키 원문 없이 등록 버전·견적만).
+  async function generationListings(owner: string) {
+    const seedream = deps.imageGenerators?.seedream;
+    const flux = deps.imageGenerators?.flux;
+    const gptImage = deps.imageGenerators?.gptImage;
+    return seedream || flux || gptImage ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
+      seedream && generationListing(owner, seedream.credentials, seedreamTestModel, seedreamEstimate(0), seedreamEstimate(1)),
+      flux && generationListing(owner, flux.credentials, fluxTestModel, fluxEstimate(), fluxEstimate(fluxOutput)),
+      gptImage && usageGenerationListing(owner, gptImage.credentials),
+    ])).flatMap(items => items ?? []) : undefined;
+  }
+
   return {
     list: () => withStore(async (owner, store) => {
       const creds = deps.credentials();
       const engineStore = deps.engineCredentials();
-      const [items, configured, engines] = await Promise.all([store.list(owner), creds?.metadata(owner),
-        engineStore ? engineStore.metadata(owner).catch(() => null) : null]);
+      // 생성 공급자 줄도 같은 계정만 필요하므로 목록·분석 키와 함께 읽는다(직렬 단계 하나 줄임).
+      const [items, configured, engines, generationModels] = await Promise.all([store.list(owner), creds?.metadata(owner),
+        engineStore ? engineStore.metadata(owner).catch(() => null) : null, generationListings(owner)]);
       const settings = configured?.find(item => item.group === "reference");
       // 분석 엔진 설정 상태(키 값 없이 등록 여부·모델·버전만). 화면은 configured인 엔진만 고를 수 있다.
       const engineState = (provider: "openai" | "anthropic") => {
@@ -326,15 +339,6 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
         return saved ? { provider, configured: true, modelId: saved.modelId, version: saved.version }
           : { provider, configured: false, modelId: null, version: 0 };
       };
-      // 생성 공급자: 생성기가 주입된 서버에서만 칸을 싣고, 소유자 키가 준비된 모델만 넣는다(키 원문 없이 등록 버전·견적만).
-      const seedream = deps.imageGenerators?.seedream;
-      const flux = deps.imageGenerators?.flux;
-      const gptImage = deps.imageGenerators?.gptImage;
-      const generationModels = seedream || flux || gptImage ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
-        seedream && generationListing(owner, seedream.credentials, seedreamTestModel, seedreamEstimate(0), seedreamEstimate(1)),
-        flux && generationListing(owner, flux.credentials, fluxTestModel, fluxEstimate(), fluxEstimate(fluxOutput)),
-        gptImage && usageGenerationListing(owner, gptImage.credentials),
-      ])).flatMap(items => items ?? []) : undefined;
       return styleDnaJson({ items, settings: { storage: "ready", credentialVersion: settings?.version ?? 0,
         analysisModel: settings?.models.image ?? null, testModels: Object.entries(styleDnaImageModels).map(([id, info]) => ({ id, ...info })),
         promptTargets: styleDnaPromptTargets,

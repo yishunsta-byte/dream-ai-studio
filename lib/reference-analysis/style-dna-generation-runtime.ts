@@ -13,11 +13,33 @@ import { createSeedreamAdapter, type SeedreamCredentials, type SeedreamGenerator
 type Dependencies = { store: () => StyleDnaGenerationCredentialStore | null; send: typeof fetch };
 const defaults: Dependencies = { store: openRuntimeStyleDnaGenerationCredentialStore, send: (...args) => fetch(...args) };
 
+type GenerationMetadata = (owner: string) => Promise<Awaited<ReturnType<StyleDnaGenerationCredentialStore["metadata"]>> | undefined>;
+const readMetadata = (store: Dependencies["store"]): GenerationMetadata => async owner => store()?.metadata(owner);
+
+/**
+ * 목록 한 번에 세 공급자 줄이 같은 계정의 생성 키 목록을 동시에 찾으면 DB 조회 하나를 나눠 쓴다.
+ * 진행 중인 조회만 공유하고 끝나면(성공·실패 모두) 비우므로, 다음 요청은 항상 새로 읽는다.
+ */
+function sharedMetadata(store: Dependencies["store"]): GenerationMetadata {
+  const read = readMetadata(store);
+  const pending = new Map<string, ReturnType<GenerationMetadata>>();
+  return owner => {
+    const current = pending.get(owner);
+    if (current) return current;
+    const started = read(owner);
+    pending.set(owner, started);
+    const clear = () => { if (pending.get(owner) === started) pending.delete(owner); };
+    started.then(clear, clear);
+    return started;
+  };
+}
+
 /** 한 생성 공급자의 저장 키를 생성기 자격으로 잇는다(다른 공급자 키는 읽지 않는다). */
-export function runtimeGenerationCredentials(store: Dependencies["store"], provider: StyleDnaGenerationProvider): SeedreamCredentials {
+export function runtimeGenerationCredentials(store: Dependencies["store"], provider: StyleDnaGenerationProvider,
+  metadata: GenerationMetadata = readMetadata(store)): SeedreamCredentials {
   return {
     async metadata(owner) {
-      const saved = (await store()?.metadata(owner))?.[provider];
+      const saved = (await metadata(owner))?.[provider];
       return saved && { version: saved.version };
     },
     async open(owner) {
@@ -34,10 +56,11 @@ export const seedreamRuntimeCredentials = (store: Dependencies["store"]) => runt
 
 export function runtimeImageGenerators(overrides: Partial<Dependencies> = {}): { seedream: SeedreamGenerator; flux: FluxGenerator; gptImage: GptImageGenerator } {
   const deps = { ...defaults, ...overrides };
+  const metadata = sharedMetadata(deps.store);
   return {
-    seedream: { adapter: createSeedreamAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "byteplus") },
-    flux: { adapter: createFluxAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "bfl") },
+    seedream: { adapter: createSeedreamAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "byteplus", metadata) },
+    flux: { adapter: createFluxAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "bfl", metadata) },
     // GPT Image 2.6: 생성 키 표의 openai 행만 쓴다(분석 엔진 openai 키는 읽지 않는다).
-    gptImage: { adapter: createGptImageAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "openai") },
+    gptImage: { adapter: createGptImageAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "openai", metadata) },
   };
 }
