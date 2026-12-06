@@ -197,12 +197,14 @@ function refineRejectedUrl(raw: string, ref: string, issue: ShortsVaultConfigIss
   const authority = cut < 0 ? rest : rest.slice(0, cut), at = authority.lastIndexOf("@");
   // 확실한 경우만 세분화한다: 의심되는 계정·비밀번호를 제대로 인코딩해 다시 조립한 주소가
   // 기존 규칙(parseShortsVaultUrl)을 그대로 통과할 때만 이름을 바꾸고, 아니면 기존 이유를 둔다.
+  // 짝 없는 UTF-16 문자 등으로 다시 조립이 실패하면(URIError) 근거가 없는 것으로 보고 기존 이유를 둔다.
   const repairedPasses = (credentials: string, target: string) => {
-    const colon = credentials.indexOf(":"), password = credentials.slice(colon + 1);
-    if (colon <= 0 || !password) return false;
-    let user: string;
-    try { user = decodeURIComponent(credentials.slice(0, colon)); } catch { return false; }
-    return "connection" in parseShortsVaultUrl(`${scheme[0]}${encodeURIComponent(user)}:${encodeURIComponent(password)}@${target}`, ref);
+    try {
+      const colon = credentials.indexOf(":"), password = credentials.slice(colon + 1);
+      if (colon <= 0 || !password) return false;
+      const user = decodeURIComponent(credentials.slice(0, colon));
+      return "connection" in parseShortsVaultUrl(`${scheme[0]}${encodeURIComponent(user)}:${encodeURIComponent(password)}@${target}`, ref);
+    } catch { return false; }
   };
   if (at < 0) {
     // 권한부에 @가 없는데 뒤에 @가 있으면 비밀번호 안의 / ? #에서 주소가 끊겼을 수 있다.
@@ -224,7 +226,9 @@ function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVau
   const ref = supabasePublicConfig(env)?.url.match(/^https:\/\/([a-z0-9]{20})\.supabase\.co$/)?.[1];
   if (!ref) return { issue: "public_config_missing" };
   const read = parseShortsVaultUrl(raw, ref);
-  return "issue" in read ? { issue: refineRejectedUrl(raw, ref, read.issue) } : read;
+  if (!("issue" in read)) return read;
+  // 진단 보조는 어떤 예외도 밖으로 내지 않는다. 실패하면 기존 고정 이유를 그대로 쓴다.
+  try { return { issue: refineRejectedUrl(raw, ref, read.issue) }; } catch { return read; }
 }
 
 /** Style DNA와 같은 연결 규칙: 같은 Supabase 프로젝트의 직접(5432) 또는 풀러(5432/6543) 주소, 전용 역할, 쿼리·해시 없음. */

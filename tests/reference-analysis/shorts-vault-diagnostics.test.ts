@@ -77,6 +77,9 @@ describe("Shorts vault configuration diagnostics", () => {
     ["url_user", env(`postgresql://${pooledHost}:6543/reader@example.test`)],
     ["url_user", env(`postgresql://${pooledHost}:6543/postgres?next=${pooledHost}@${pooledHost}:6543/postgres`)],
     ["url_host", env("postgresql://other.example.invalid:6543/postgres?note=reader@example.test")],
+    // Master msg_f925efbb517d: 잘못된 %와 짝 없는 UTF-16 문자가 함께 있으면 다시 조립이 URIError — 기존 이유를 둔다.
+    ["url_unparseable", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9%Syn\uD800thetic@${pooledHost}:6543/postgres`)],
+    ["url_unparseable", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9/Syn\uDC00thetic@${pooledHost}:6543/postgres`)],
     ["url_extra", env(`${goodUrl}?note=reader@${pooledHost}:6543/postgres`)],
     ["url_path", env(goodUrl.replace("/postgres", `/x@${pooledHost}`))],
     ["url_protocol", env(goodUrl.replace("postgresql:", "mysql:"))],
@@ -112,8 +115,8 @@ describe("Shorts vault configuration diagnostics", () => {
     // new URL이 지우는 탭·줄바꿈이 섞여도 예전처럼 같은 주소로 받아들인다(모양 진단은 거절 뒤에만).
     for (const value of [goodUrl.replace("postgresql", "postgre\tsql"), goodUrl.replace("://", ":/\n/"),
       goodUrl.replace(secret, `${secret.slice(0, 5)}\r\n${secret.slice(5)}`), `\u0001${goodUrl}\u0000`]) {
+      // 저장소 열기는 전역 캐시를 만들어 뒤 시험이 실제 연결을 시도할 수 있으므로 판정만 본다(여는 시험은 파일 끝 하나).
       expect(inspectShortsVaultConfig(env(value)).issue, JSON.stringify(value)).toBeNull();
-      expect(openShortsVaultStore(env(value))).not.toBeNull();
     }
     // 탭이 섞인 채 거절되는 주소도 같은 다듬기로 이유를 단다.
     expect(inspectShortsVaultConfig(env(`"postgre\tsql${goodUrl.slice(10)}"`)).issue).toBe("url_quoted");
@@ -200,6 +203,23 @@ describe("Shorts vault HTTP diagnostics", () => {
     expect(await reply.json()).toEqual({ code: "storage_unavailable" });
     expect(reply.headers.get("cache-control")).toBe("private, no-store");
     expect(report).toHaveBeenCalledExactlyOnceWith({ stage: "config", reason: "url_host", ca: "parsed" });
+  });
+
+  it("keeps 503 and a fixed reason when the diagnostic re-encoding itself fails", async () => {
+    const value = env(`postgresql://dream_shorts_vault_app.${ref}:Zq9%Syn\uD800thetic${secret}@${pooledHost}:6543/postgres`);
+    const report = vi.fn((entry: ShortsVaultDiagnostic) => { void entry; });
+    // 캐시된 저장소가 있으면 실제 연결을 시도하게 되므로, 여기서 닫혀 있음을 먼저 확인한다.
+    expect(openShortsVaultStore(value)).toBeNull();
+    const http = createShortsVaultHttp({ env: { DREAM_SITE_URL: "https://studio.example.invalid" }, authenticate: vi.fn(async () => admin),
+      store: () => openShortsVaultStore(value), inspect: () => inspectShortsVaultConfig(value), report });
+    for (const list of [() => http.listProjects(), () => http.listPromptSets()]) {
+      const reply = await list();
+      expect(reply.status).toBe(503);
+      expect(await reply.json()).toEqual({ code: "storage_unavailable" });
+    }
+    expect(report).toHaveBeenCalledWith({ stage: "config", reason: "url_unparseable", ca: "absent" });
+    expectClean(report.mock.calls);
+    expect(JSON.stringify(report.mock.calls)).not.toContain("Syn");
   });
 
   it("records TLS failures with the CA state and other failures without it", async () => {
