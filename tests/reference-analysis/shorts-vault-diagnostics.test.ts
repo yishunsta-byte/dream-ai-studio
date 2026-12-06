@@ -51,8 +51,19 @@ describe("Shorts vault configuration diagnostics", () => {
   const rejected: [string, Record<string, string | undefined>][] = [
     ["url_missing", env(undefined)],
     ["public_config_missing", { DREAM_SHORTS_VAULT_DB_URL: goodUrl }],
-    ["url_unparseable", env(secret)],
-    ["url_unparseable", env(`postgresql://dream_shorts_vault_app.${ref}:%E0%A4%A@${pooledHost}:6543/postgres`)],
+    // BACKEND-SHORTS-VAULT-URL-DIAGNOSTICS-1207: 예전 url_unparseable을 값 없이 모양으로 나눈다.
+    ["url_scheme_missing", env(secret)],
+    ["url_scheme_missing", env(`dream_shorts_vault_app.${ref}:${secret}@${pooledHost}:6543/postgres`)],
+    ["url_quoted", env(`"${goodUrl}"`)],
+    ["url_quoted", env(`'${goodUrl}'`)],
+    ["url_percent_encoding", env(`postgresql://dream_shorts_vault_app.${ref}:%E0%A4%A@${pooledHost}:6543/postgres`)],
+    ["url_percent_encoding", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9%Synthetic@${pooledHost}:6543/postgres`)],
+    ["url_percent_encoding", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9%FFSynthetic@${pooledHost}:6543/postgres`)],
+    ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9/Synthetic@${pooledHost}:6543/postgres`)],
+    ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9#Synthetic@${pooledHost}:6543/postgres`)],
+    ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9?Synthetic@${pooledHost}:6543/postgres`)],
+    ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:12/Synthetic@${pooledHost}:6543/postgres`)],
+    ["url_unparseable", env("postgresql://[broken")],
     ["url_protocol", env(goodUrl.replace("postgresql:", "mysql:"))],
     ["url_host", env(goodUrl.replace(pooledHost, "evil.example.invalid"))],
     ["url_host", env(goodUrl.replace(":6543", ":7000"))],
@@ -79,6 +90,10 @@ describe("Shorts vault configuration diagnostics", () => {
     expect(inspectShortsVaultConfig(env(goodUrl))).toEqual({ issue: null, ca: "absent" });
     expect(inspectShortsVaultConfig(env(goodUrl.replace(":6543", ":5432")))).toEqual({ issue: null, ca: "absent" });
     expect(inspectShortsVaultConfig(env(`postgres://dream_shorts_vault_app:${secret}@db.${ref}.supabase.co:5432/postgres`)).issue).toBeNull();
+    // 인코딩한 % / # ?와 앞뒤 공백은 예전처럼 받아들인다.
+    const encoded = `postgresql://dream_shorts_vault_app.${ref}:Zq9%25a%2Fb%23c%3Fd@${pooledHost}:6543/postgres`;
+    expect(inspectShortsVaultConfig(env(encoded)).issue).toBeNull();
+    expect(inspectShortsVaultConfig(env(`  ${goodUrl}\n`)).issue).toBeNull();
     expect(inspectShortsVaultConfig(env(goodUrl, { DREAM_SHORTS_VAULT_DB_CA: `\n${publicCa}\n` }))).toEqual({ issue: null, ca: "parsed" });
     const broken = inspectShortsVaultConfig(env(goodUrl, { DREAM_SHORTS_VAULT_DB_CA: publicCa.replace(/\n/g, " ") }));
     expect(broken).toEqual({ issue: null, ca: "unparseable" });

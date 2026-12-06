@@ -172,8 +172,33 @@ type ShortsVaultEnv = Readonly<Record<string, string | undefined>>;
 
 /** P1-08-SHORTS-VAULT-STORAGE-DIAGNOSTICS: 연결 설정 거절 이유. 값·주소·계정은 담지 않는 고정 이름만 쓴다. */
 export type ShortsVaultConfigIssue = "url_missing" | "public_config_missing" | "url_unparseable" | "url_protocol" |
-  "url_host" | "url_user" | "url_path" | "url_password_missing" | "url_extra";
+  "url_host" | "url_user" | "url_path" | "url_password_missing" | "url_extra" |
+  "url_quoted" | "url_scheme_missing" | "url_reserved_in_credentials" | "url_percent_encoding";
 type ShortsVaultConnection = { hostname: string; port: number; user: string; password: string };
+
+/**
+ * BACKEND-SHORTS-VAULT-URL-DIAGNOSTICS-1207: 운영에서 url_unparseable 하나로만 보이던 거절을 값 없이 모양으로 나눈다.
+ * 따옴표로 감쌈, postgresql:// 빠짐, 계정·비밀번호 안의 / ? # (주소가 그 자리에서 끊김), 비밀번호 안의 인코딩 안 된 %.
+ * 거절할 때만 쓰고, 받아들이는 주소의 규칙은 바꾸지 않는다.
+ */
+function urlShapeIssue(raw: string): ShortsVaultConfigIssue | null {
+  const value = raw.trim();
+  if (/^["'`]|["'`]$/.test(value)) return "url_quoted";
+  const scheme = value.match(/^[a-z][a-z0-9+.-]*:\/\//i);
+  if (!scheme) return "url_scheme_missing";
+  const rest = value.slice(scheme[0].length), at = rest.lastIndexOf("@"), end = rest.search(/[/?#]/);
+  if (at >= 0 && end >= 0 && end < at) return "url_reserved_in_credentials";
+  return null;
+}
+
+function credentialsIssue(raw: string): ShortsVaultConfigIssue {
+  const rest = raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""), at = rest.lastIndexOf("@");
+  if (at < 0) return "url_unparseable";
+  const credentials = rest.slice(0, at);
+  if (/%(?![0-9a-f]{2})/i.test(credentials)) return "url_percent_encoding";
+  try { decodeURIComponent(credentials); } catch { return "url_percent_encoding"; }
+  return "url_unparseable";
+}
 
 /** Style DNA와 같은 연결 규칙: 같은 Supabase 프로젝트의 직접(5432) 또는 풀러(5432/6543) 주소, 전용 역할, 쿼리·해시 없음. */
 function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVaultConnection } | { issue: ShortsVaultConfigIssue } {
@@ -181,12 +206,14 @@ function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVau
   if (!raw) return { issue: "url_missing" };
   const ref = supabasePublicConfig(env)?.url.match(/^https:\/\/([a-z0-9]{20})\.supabase\.co$/)?.[1];
   if (!ref) return { issue: "public_config_missing" };
+  const shape = urlShapeIssue(raw);
+  if (shape) return { issue: shape };
   let url: URL, user: string, password: string;
   try {
     url = new URL(raw);
     user = decodeURIComponent(url.username);
     password = decodeURIComponent(url.password);
-  } catch { return { issue: "url_unparseable" }; }
+  } catch { return { issue: credentialsIssue(raw) }; }
   if (!["postgres:", "postgresql:"].includes(url.protocol)) return { issue: "url_protocol" };
   const { hostname } = url;
   const directTarget = hostname === `db.${ref}.supabase.co` && url.port === "5432";
