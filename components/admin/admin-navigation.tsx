@@ -60,6 +60,11 @@ function sectionFromHash(hash: string) {
   }
 }
 
+/** 지금 브라우저 주소가 가리키는 칸. 화면 첫 그림(서버 값 "" → 홈) 직후 효과에서 실제 칸을 확인할 때 쓴다. */
+export function currentAdminSection() {
+  return sectionFromHash(window.location.hash);
+}
+
 function focusSection(id: string) {
   const section = document.getElementById(id);
   const heading = id === imageAnalysisSection ? section : section?.querySelector<HTMLElement>("h2, h3") ?? section;

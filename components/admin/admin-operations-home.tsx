@@ -5,7 +5,7 @@ import { useSessionBoundary } from "@/components/auth/session-boundary";
 import { Icon } from "@/components/ui/Icon";
 import { Button } from "@/components/ui/primitives";
 import type { StyleDnaSummary } from "@/lib/reference-analysis/style-dna-contract";
-import { analysisResultsSection, useAdminSection } from "./admin-navigation";
+import { analysisResultsSection, currentAdminSection, useAdminSection } from "./admin-navigation";
 import { homeSectionId, reviewSectionId, styleDnaPath } from "./admin-paths";
 import { stageOf, type PublicationList } from "./publication-model";
 import { readStyleDnaLibrary } from "./style-dna-client";
@@ -103,12 +103,17 @@ function HomeData({ publications }: { publications: PublicationList }) {
   const [queue, setQueue] = useState<HomeQueue>({ kind: "loading" });
   const [library, setLibrary] = useState<HomeLibrary>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  // FRONT-HOME-HYDRATION-1206: 첫 그림은 서버 값("")이라 홈으로 그려진다. #admin-image-analysis 같은 주소로 들어오면
+  // 이 효과가 먼저 돌고 바로 다음 그림에서 홈이 닫혀, 서버까지 간 요청을 6ms 만에 취소했다(운영 실측, 보관함 읽기는 약 5초짜리).
+  // 실제 주소가 홈이 아니면 읽지 않는다. 홈이 맞으면 예전과 같이 바로 읽는다.
   useEffect(() => {
+    if (currentAdminSection() !== homeSectionId) return;
     const controller = new AbortController();
     void loadQueue(controller.signal).then(next => { if (!controller.signal.aborted) setQueue(next); });
     return () => controller.abort();
   }, []);
   useEffect(() => {
+    if (currentAdminSection() !== homeSectionId) return;
     const controller = new AbortController();
     void loadLibrary(controller.signal).then(next => { if (!controller.signal.aborted) setLibrary(next); });
     return () => controller.abort();
