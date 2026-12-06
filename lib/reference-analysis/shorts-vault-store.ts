@@ -182,7 +182,7 @@ type ShortsVaultConnection = { hostname: string; port: number; user: string; pas
  * 기존 판정이 받아들인 주소는 그대로 두고, 기존 판정이 거절한 경우에만 이유를 바꿔 단다.
  * new URL처럼 탭·줄바꿈을 지우고 앞뒤 제어 문자·공백을 다듬은 모양으로 본다.
  */
-function refineRejectedUrl(raw: string, issue: ShortsVaultConfigIssue): ShortsVaultConfigIssue {
+function refineRejectedUrl(raw: string, ref: string, issue: ShortsVaultConfigIssue): ShortsVaultConfigIssue {
   const spaced = raw.replace(/[\t\n\r]/g, "");
   let first = 0, last = spaced.length;
   while (first < last && spaced.charCodeAt(first) <= 0x20) first++;
@@ -195,21 +195,27 @@ function refineRejectedUrl(raw: string, issue: ShortsVaultConfigIssue): ShortsVa
   // 권한부(계정·호스트)는 첫 / ? # 앞까지다. 그 뒤의 @는 경로·쿼리·프래그먼트 값이다.
   const rest = value.slice(scheme[0].length), cut = rest.search(/[/?#]/);
   const authority = cut < 0 ? rest : rest.slice(0, cut), at = authority.lastIndexOf("@");
+  // 확실한 경우만 세분화한다: 의심되는 계정·비밀번호를 제대로 인코딩해 다시 조립한 주소가
+  // 기존 규칙(parseShortsVaultUrl)을 그대로 통과할 때만 이름을 바꾸고, 아니면 기존 이유를 둔다.
+  const repairedPasses = (credentials: string, target: string) => {
+    const colon = credentials.indexOf(":"), password = credentials.slice(colon + 1);
+    if (colon <= 0 || !password) return false;
+    let user: string;
+    try { user = decodeURIComponent(credentials.slice(0, colon)); } catch { return false; }
+    return "connection" in parseShortsVaultUrl(`${scheme[0]}${encodeURIComponent(user)}:${encodeURIComponent(password)}@${target}`, ref);
+  };
   if (at < 0) {
-    // 권한부에 @가 없는데 뒤에 @가 있으면 비밀번호 안의 / ? #에서 주소가 끊긴 것이다.
-    // 끊긴 주소는 해석 실패, 엉뚱한 호스트, 엉뚱한 계정으로만 거절된다.
-    // 마지막 @ 뒤가 실제 호스트 모양(점이 든 이름)일 때만 끊긴 것으로 본다. 쿼리 값의 @는 그대로 둔다.
+    // 권한부에 @가 없는데 뒤에 @가 있으면 비밀번호 안의 / ? #에서 주소가 끊겼을 수 있다.
+    // 쿼리·경로 값의 @(이메일 등)는 다시 조립해도 통과하지 않아 기존 이유가 남는다.
     if (cut < 0 || !["url_unparseable", "url_host", "url_user"].includes(issue)) return issue;
-    const afterAt = rest.slice(rest.lastIndexOf("@") + 1);
-    if (afterAt === rest) return issue;
-    try { return new URL(`${scheme[0]}u:p@${afterAt}`).hostname.includes(".") ? "url_reserved_in_credentials" : issue; }
-    catch { return issue; }
+    const lastAt = rest.lastIndexOf("@");
+    return lastAt > cut && repairedPasses(rest.slice(0, lastAt), rest.slice(lastAt + 1)) ? "url_reserved_in_credentials" : issue;
   }
   if (issue !== "url_unparseable") return issue;
   const credentials = authority.slice(0, at);
-  if (/%(?![0-9a-f]{2})/i.test(credentials)) return "url_percent_encoding";
-  try { decodeURIComponent(credentials); } catch { return "url_percent_encoding"; }
-  return issue;
+  let undecodable = /%(?![0-9a-f]{2})/i.test(credentials);
+  try { decodeURIComponent(credentials); } catch { undecodable = true; }
+  return undecodable && repairedPasses(credentials, rest.slice(at + 1)) ? "url_percent_encoding" : issue;
 }
 
 function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVaultConnection } | { issue: ShortsVaultConfigIssue } {
@@ -218,7 +224,7 @@ function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVau
   const ref = supabasePublicConfig(env)?.url.match(/^https:\/\/([a-z0-9]{20})\.supabase\.co$/)?.[1];
   if (!ref) return { issue: "public_config_missing" };
   const read = parseShortsVaultUrl(raw, ref);
-  return "issue" in read ? { issue: refineRejectedUrl(raw, read.issue) } : read;
+  return "issue" in read ? { issue: refineRejectedUrl(raw, ref, read.issue) } : read;
 }
 
 /** Style DNA와 같은 연결 규칙: 같은 Supabase 프로젝트의 직접(5432) 또는 풀러(5432/6543) 주소, 전용 역할, 쿼리·해시 없음. */
