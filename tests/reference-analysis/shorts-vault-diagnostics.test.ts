@@ -94,6 +94,15 @@ describe("Shorts vault configuration diagnostics", () => {
     const encoded = `postgresql://dream_shorts_vault_app.${ref}:Zq9%25a%2Fb%23c%3Fd@${pooledHost}:6543/postgres`;
     expect(inspectShortsVaultConfig(env(encoded)).issue).toBeNull();
     expect(inspectShortsVaultConfig(env(`  ${goodUrl}\n`)).issue).toBeNull();
+    // new URL이 지우는 탭·줄바꿈이 섞여도 예전처럼 같은 주소로 받아들인다(모양 진단은 거절 뒤에만).
+    for (const value of [goodUrl.replace("postgresql", "postgre\tsql"), goodUrl.replace("://", ":/\n/"),
+      goodUrl.replace(secret, `${secret.slice(0, 5)}\r\n${secret.slice(5)}`), `\u0001${goodUrl}\u0000`]) {
+      expect(inspectShortsVaultConfig(env(value)).issue, JSON.stringify(value)).toBeNull();
+      expect(openShortsVaultStore(env(value))).not.toBeNull();
+    }
+    // 탭이 섞인 채 거절되는 주소도 같은 다듬기로 이유를 단다.
+    expect(inspectShortsVaultConfig(env(`"postgre\tsql${goodUrl.slice(10)}"`)).issue).toBe("url_quoted");
+    expect(inspectShortsVaultConfig(env(goodUrl.replace(secret, "Zq9/Sy\tnthetic"))).issue).toBe("url_reserved_in_credentials");
     expect(inspectShortsVaultConfig(env(goodUrl, { DREAM_SHORTS_VAULT_DB_CA: `\n${publicCa}\n` }))).toEqual({ issue: null, ca: "parsed" });
     const broken = inspectShortsVaultConfig(env(goodUrl, { DREAM_SHORTS_VAULT_DB_CA: publicCa.replace(/\n/g, " ") }));
     expect(broken).toEqual({ issue: null, ca: "unparseable" });

@@ -179,41 +179,44 @@ type ShortsVaultConnection = { hostname: string; port: number; user: string; pas
 /**
  * BACKEND-SHORTS-VAULT-URL-DIAGNOSTICS-1207: 운영에서 url_unparseable 하나로만 보이던 거절을 값 없이 모양으로 나눈다.
  * 따옴표로 감쌈, postgresql:// 빠짐, 계정·비밀번호 안의 / ? # (주소가 그 자리에서 끊김), 비밀번호 안의 인코딩 안 된 %.
- * 거절할 때만 쓰고, 받아들이는 주소의 규칙은 바꾸지 않는다.
+ * 기존 판정이 받아들인 주소는 그대로 두고, 기존 판정이 거절한 경우에만 이유를 바꿔 단다.
+ * new URL처럼 탭·줄바꿈을 지우고 앞뒤 제어 문자·공백을 다듬은 모양으로 본다.
  */
-function urlShapeIssue(raw: string): ShortsVaultConfigIssue | null {
-  const value = raw.trim();
+function refineRejectedUrl(raw: string, issue: ShortsVaultConfigIssue): ShortsVaultConfigIssue {
+  const spaced = raw.replace(/[\t\n\r]/g, "");
+  let first = 0, last = spaced.length;
+  while (first < last && spaced.charCodeAt(first) <= 0x20) first++;
+  while (last > first && spaced.charCodeAt(last - 1) <= 0x20) last--;
+  const value = spaced.slice(first, last);
   if (/^["'`]|["'`]$/.test(value)) return "url_quoted";
   const scheme = value.match(/^[a-z][a-z0-9+.-]*:\/\//i);
   if (!scheme) return "url_scheme_missing";
   const rest = value.slice(scheme[0].length), at = rest.lastIndexOf("@"), end = rest.search(/[/?#]/);
-  if (at >= 0 && end >= 0 && end < at) return "url_reserved_in_credentials";
-  return null;
-}
-
-function credentialsIssue(raw: string): ShortsVaultConfigIssue {
-  const rest = raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""), at = rest.lastIndexOf("@");
-  if (at < 0) return "url_unparseable";
+  if (at < 0) return issue;
+  if (end >= 0 && end < at) return "url_reserved_in_credentials";
   const credentials = rest.slice(0, at);
   if (/%(?![0-9a-f]{2})/i.test(credentials)) return "url_percent_encoding";
   try { decodeURIComponent(credentials); } catch { return "url_percent_encoding"; }
-  return "url_unparseable";
+  return issue;
 }
 
-/** Style DNA와 같은 연결 규칙: 같은 Supabase 프로젝트의 직접(5432) 또는 풀러(5432/6543) 주소, 전용 역할, 쿼리·해시 없음. */
 function readShortsVaultConnection(env: ShortsVaultEnv): { connection: ShortsVaultConnection } | { issue: ShortsVaultConfigIssue } {
   const raw = env.DREAM_SHORTS_VAULT_DB_URL;
   if (!raw) return { issue: "url_missing" };
   const ref = supabasePublicConfig(env)?.url.match(/^https:\/\/([a-z0-9]{20})\.supabase\.co$/)?.[1];
   if (!ref) return { issue: "public_config_missing" };
-  const shape = urlShapeIssue(raw);
-  if (shape) return { issue: shape };
+  const read = parseShortsVaultUrl(raw, ref);
+  return "issue" in read ? { issue: refineRejectedUrl(raw, read.issue) } : read;
+}
+
+/** Style DNA와 같은 연결 규칙: 같은 Supabase 프로젝트의 직접(5432) 또는 풀러(5432/6543) 주소, 전용 역할, 쿼리·해시 없음. */
+function parseShortsVaultUrl(raw: string, ref: string): { connection: ShortsVaultConnection } | { issue: ShortsVaultConfigIssue } {
   let url: URL, user: string, password: string;
   try {
     url = new URL(raw);
     user = decodeURIComponent(url.username);
     password = decodeURIComponent(url.password);
-  } catch { return { issue: credentialsIssue(raw) }; }
+  } catch { return { issue: "url_unparseable" }; }
   if (!["postgres:", "postgresql:"].includes(url.protocol)) return { issue: "url_protocol" };
   const { hostname } = url;
   const directTarget = hostname === `db.${ref}.supabase.co` && url.port === "5432";
