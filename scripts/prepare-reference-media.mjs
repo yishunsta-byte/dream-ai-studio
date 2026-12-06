@@ -9,17 +9,19 @@ import { flattenLibraryLinks } from "./reference-media-libs.mjs";
 if (process.env.VERCEL) {
   if (process.platform !== "linux" || process.arch !== "x64") throw new Error("Reference analysis requires the Linux x64 build environment.");
 
-  const release = "autobuild-2026-11-19-12-39";
-  const base = "ffmpeg-n8.1.3-36-ge22a4510c9-linux64-lgpl-shared-8.1";
+  // SHORTS-FFMPEG-BUILD-RECOVERY-1206: 매일 자동 빌드는 약 2주 뒤 지워져 2026-11-19 고정본이 404가 됐다.
+  // 오래 남는 월말 빌드만 고정한다(tests/reference-media-pin.test.ts). 같은 8.1.3 줄기, 라이브러리 이름도 같다.
+  const release = "autobuild-2026-10-31-12-59";
+  const base = "ffmpeg-n8.1.3-27-g8dca1586f4-linux64-lgpl-shared-8.1";
   const url = `https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${release}/${base}.tar.xz`;
-  const digest = "9a85898c7ded6b82c3c26732bd869c7bd078e5a593174a5ce29a1f4c48bfe826";
+  const digest = "493e89a48da02b9a7d217b60f7f60c3c917c9bed73459d8a106e5e987da082ef";
   const root = resolve("node_modules/.dream-reference-media");
   const temp = await mkdtemp(join(tmpdir(), "dream-reference-media-"));
   try {
     const response = await globalThis.fetch(url, { signal: globalThis.AbortSignal.timeout(120_000) });
     if (!response.ok) throw new Error("Unable to download the reference-analysis tools.");
     const archive = Buffer.from(await response.arrayBuffer());
-    if (archive.length !== 65_969_160 || createHash("sha256").update(archive).digest("hex") !== digest) {
+    if (archive.length !== 65_812_888 || createHash("sha256").update(archive).digest("hex") !== digest) {
       throw new Error("The reference-analysis tools did not match the pinned archive.");
     }
     const downloaded = join(temp, "ffmpeg.tar.xz");
