@@ -188,13 +188,25 @@ function refineRejectedUrl(raw: string, issue: ShortsVaultConfigIssue): ShortsVa
   while (first < last && spaced.charCodeAt(first) <= 0x20) first++;
   while (last > first && spaced.charCodeAt(last - 1) <= 0x20) last--;
   const value = spaced.slice(first, last);
-  if (/^["'`]|["'`]$/.test(value)) return "url_quoted";
+  // 따옴표로 시작하면 스킴을 읽을 수 없다. 끝의 따옴표 하나는 쿼리·경로 값일 수 있어 보지 않는다.
+  if (/^["'`]/.test(value)) return "url_quoted";
   const scheme = value.match(/^[a-z][a-z0-9+.-]*:\/\//i);
   if (!scheme) return "url_scheme_missing";
-  const rest = value.slice(scheme[0].length), at = rest.lastIndexOf("@"), end = rest.search(/[/?#]/);
-  if (at < 0) return issue;
-  if (end >= 0 && end < at) return "url_reserved_in_credentials";
-  const credentials = rest.slice(0, at);
+  // 권한부(계정·호스트)는 첫 / ? # 앞까지다. 그 뒤의 @는 경로·쿼리·프래그먼트 값이다.
+  const rest = value.slice(scheme[0].length), cut = rest.search(/[/?#]/);
+  const authority = cut < 0 ? rest : rest.slice(0, cut), at = authority.lastIndexOf("@");
+  if (at < 0) {
+    // 권한부에 @가 없는데 뒤에 @가 있으면 비밀번호 안의 / ? #에서 주소가 끊긴 것이다.
+    // 끊긴 주소는 해석 실패, 엉뚱한 호스트, 엉뚱한 계정으로만 거절된다.
+    // 마지막 @ 뒤가 실제 호스트 모양(점이 든 이름)일 때만 끊긴 것으로 본다. 쿼리 값의 @는 그대로 둔다.
+    if (cut < 0 || !["url_unparseable", "url_host", "url_user"].includes(issue)) return issue;
+    const afterAt = rest.slice(rest.lastIndexOf("@") + 1);
+    if (afterAt === rest) return issue;
+    try { return new URL(`${scheme[0]}u:p@${afterAt}`).hostname.includes(".") ? "url_reserved_in_credentials" : issue; }
+    catch { return issue; }
+  }
+  if (issue !== "url_unparseable") return issue;
+  const credentials = authority.slice(0, at);
   if (/%(?![0-9a-f]{2})/i.test(credentials)) return "url_percent_encoding";
   try { decodeURIComponent(credentials); } catch { return "url_percent_encoding"; }
   return issue;

@@ -64,6 +64,13 @@ describe("Shorts vault configuration diagnostics", () => {
     ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:Zq9?Synthetic@${pooledHost}:6543/postgres`)],
     ["url_reserved_in_credentials", env(`postgresql://dream_shorts_vault_app.${ref}:12/Synthetic@${pooledHost}:6543/postgres`)],
     ["url_unparseable", env("postgresql://[broken")],
+    // Tester SHORTS-VAULT-URL-DIAGNOSTICS-R-1207: 권한부 뒤의 @·끝 따옴표는 기존 이유를 그대로 둔다.
+    ["url_extra", env(`${goodUrl}?note=a@b`)],
+    ["url_extra", env(`${goodUrl}#a@b`)],
+    ["url_extra", env(`${goodUrl}?note=x"`)],
+    ["url_path", env(goodUrl.replace("/postgres", "/post@gres"))],
+    ["url_protocol", env(`${goodUrl.replace("postgresql:", "mysql:")}?note=a@b`)],
+    ["url_user", env(`postgresql://${pooledHost}:6543/postgres?note=a@b`)],
     ["url_protocol", env(goodUrl.replace("postgresql:", "mysql:"))],
     ["url_host", env(goodUrl.replace(pooledHost, "evil.example.invalid"))],
     ["url_host", env(goodUrl.replace(":6543", ":7000"))],
