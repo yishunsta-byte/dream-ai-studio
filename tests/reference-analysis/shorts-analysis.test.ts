@@ -791,3 +791,140 @@ describe("Shorts direct-video report (S2)", () => {
     }
   });
 });
+
+// BACKEND-SHORTS-BATCH-RESPONSE-DIAGNOSTICS-F1-1207: 묶음 invalid_response의 세 갈래를 값 없는 한 줄로 구분한다. 응답·호출은 그대로다.
+describe("Shorts multi-video invalid_response diagnostics", () => {
+  const ids = ["A1b2C3d4E5_", "B2c3D4e5F6-"];
+  const multiInput = { urls: [`https://www.youtube.com/shorts/${ids[0]}`, `https://youtu.be/${ids[1]}`], authorized: true };
+  const secret = "PRIVATE_MODEL_TEXT_7f3a";
+  const usageMetadata = { promptTokenCount: 1200, candidatesTokenCount: 900, thoughtsTokenCount: 7292, totalTokenCount: 9392 };
+  const multiFindings = { ...findings, segments: [1, 2].map(video => ({ video, timestamp: `00:0${video}`, evidence: `${secret} 영상 ${video}` })) };
+  const gemini = (body: unknown) => Response.json(body);
+  const setup = (responses: Array<Response | Error>, report = vi.fn()) => {
+    const provider = vi.fn<typeof fetch>();
+    for (const item of responses) { if (item instanceof Error) provider.mockRejectedValueOnce(item); else provider.mockResolvedValueOnce(item); }
+    const post = createShortsAnalysisHttp({
+      authenticate, env: { ...settings, DREAM_REFERENCE_SHORTS_GEMINI_MODEL: "gemini-2.5-flash" }, fetch: provider, report,
+    }).post;
+    return { provider, post, report };
+  };
+  const unchanged = async (response: Response) => {
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe(JSON.stringify({ error: "invalid_response" }));
+  };
+  const hidden = [secret, ...ids, "youtube", "test-key", "gemini-2.5-flash", "segments", "video\"", "timestamp", "summary"];
+
+  it("기록 세 갈래: 응답 구조(MAX_TOKENS)·JSON·결과 규칙을 고정 값으로 나누고 원문·주소·키·모델은 싣지 않는다", async () => {
+    const { provider, post, report } = setup([
+      gemini({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ thought: true, text: secret }, { text: `{"summary":"${secret}` }] } }], usageMetadata }),
+      gemini({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: `not json ${secret}` }] } }], usageMetadata }),
+      modelResponse({ ...multiFindings, segments: [...multiFindings.segments, { video: 3, timestamp: "00:09", evidence: secret }] }),
+    ]);
+    for (let index = 0; index < 3; index++) await unchanged(await post(request(multiInput)));
+    expect(provider).toHaveBeenCalledTimes(3);
+    for (const [, init] of provider.mock.calls) {
+      expect(JSON.parse(String(init?.body)).generationConfig).toEqual({ responseMimeType: "application/json", maxOutputTokens: 8192 });
+    }
+    const base = { videoCount: 2, blockReason: "missing", candidateCount: 1 };
+    expect(report.mock.calls.map(([entry]) => entry)).toEqual([
+      { ...base, stage: "envelope", finishReason: "MAX_TOKENS", partsCount: 2, textLength: secret.length + 12,
+        promptTokens: 1200, outputTokens: 900, thoughtTokens: 7292, totalTokens: 9392 },
+      { ...base, stage: "json", finishReason: "STOP", partsCount: 1, textLength: secret.length + 9,
+        promptTokens: 1200, outputTokens: 900, thoughtTokens: 7292, totalTokens: 9392 },
+      { ...base, stage: "schema", finishReason: "STOP", partsCount: 2, textLength: expect.any(Number),
+        promptTokens: null, outputTokens: null, thoughtTokens: null, totalTokens: null },
+    ]);
+    for (const [entry] of report.mock.calls) {
+      expect(Object.keys(entry).sort()).toEqual(["blockReason", "candidateCount", "finishReason", "outputTokens", "partsCount", "promptTokens",
+        "stage", "textLength", "thoughtTokens", "totalTokens", "videoCount"]);
+      const text = JSON.stringify(entry);
+      for (const value of hidden) expect(text, value).not.toContain(value);
+    }
+  });
+
+  it("모르는 종료 이유·차단 이유는 other, 빠진 값은 missing·null, 범위 밖 숫자는 null로만 적는다", async () => {
+    const { post, report } = setup([
+      gemini({ candidates: [{ finishReason: `NEW_${secret}`, content: { parts: [{ text: "{}" }] } }],
+        promptFeedback: { blockReason: `X_${secret}` }, usageMetadata: { promptTokenCount: -1, candidatesTokenCount: 1.5, thoughtsTokenCount: "9", totalTokenCount: 1e12 } }),
+      gemini({ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }),
+      gemini([secret]),
+    ]);
+    for (let index = 0; index < 3; index++) await unchanged(await post(request(multiInput)));
+    const none = { promptTokens: null, outputTokens: null, thoughtTokens: null, totalTokens: null };
+    expect(report.mock.calls.map(([entry]) => entry)).toEqual([
+      { stage: "envelope", videoCount: 2, finishReason: "other", blockReason: "other", candidateCount: 1, partsCount: 1, textLength: 2, ...none },
+      { stage: "envelope", videoCount: 2, finishReason: "missing", blockReason: "PROHIBITED_CONTENT", candidateCount: null, partsCount: null, textLength: null, ...none },
+      { stage: "envelope", videoCount: 2, finishReason: "missing", blockReason: "missing", candidateCount: null, partsCount: null, textLength: null, ...none },
+    ]);
+    expect(JSON.stringify(report.mock.calls)).not.toContain(secret);
+  });
+
+  it("기록이 실패해도 응답은 그대로이고, 기본 기록은 고정 문구 한 줄의 console.warn이다", async () => {
+    const { post, report } = setup([gemini({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "x" }] } }] })],
+      vi.fn(() => { throw new Error("log sink down"); }));
+    await unchanged(await post(request(multiInput)));
+    expect(report).toHaveBeenCalledTimes(1);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const provider = vi.fn<typeof fetch>().mockResolvedValueOnce(modelResponse(multiFindings, "MAX_TOKENS"));
+      const post = createShortsAnalysisHttp({ authenticate, env: { ...settings, DREAM_REFERENCE_SHORTS_GEMINI_MODEL: "gemini-2.5-flash" }, fetch: provider }).post;
+      await unchanged(await post(request(multiInput)));
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]).toEqual(["shorts_analysis_invalid_response", expect.objectContaining({ stage: "envelope", finishReason: "MAX_TOKENS", videoCount: 2 })]);
+      for (const value of hidden) expect(JSON.stringify(warn.mock.calls), value).not.toContain(value);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("단건 invalid_response, 정상 결과, 공급자 오류·시간 초과·취소에는 기록하지 않고 결과도 예전 그대로다", async () => {
+    const { provider, post, report } = setup([
+      modelResponse(findings, "MAX_TOKENS"),
+      gemini({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "not json" }] } }] }),
+      modelResponse({ ...findings, segments: [{ timestamp: "00:99", evidence: "x" }] }),
+      modelResponse(findings),
+      modelResponse(multiFindings),
+      new TypeError("socket closed"),
+      new Response("quota", { status: 429 }),
+    ]);
+    for (let index = 0; index < 3; index++) await unchanged(await post(request(input)));
+    const single = await post(request(input));
+    expect(single.status).toBe(200);
+    expect(await single.json()).toEqual({ result: { evidence: "youtube_video", findings } });
+    const multi = await post(request(multiInput));
+    expect(multi.status).toBe(200);
+    expect(await multi.json()).toEqual({ result: { evidence: "youtube_video", videoIds: ids, findings: multiFindings } });
+    const failed = await post(request(multiInput));
+    expect([failed.status, await failed.json()]).toEqual([502, { error: "provider_error" }]);
+    const quota = await post(request(multiInput));
+    expect([quota.status, await quota.json()]).toEqual([429, { error: "quota_exceeded" }]);
+    expect(provider).toHaveBeenCalledTimes(7);
+
+    const expired = AbortSignal.abort(new DOMException("time limit", "TimeoutError"));
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(expired);
+    try {
+      const slow = setup([new DOMException("aborted", "AbortError")], report);
+      const response = await slow.post(request(multiInput));
+      expect([response.status, await response.json()]).toEqual([504, { error: "timed_out" }]);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+
+    // 결과를 기다리는 동안 화면이 취소하면 잘못된 묶음 응답이 와도 499만 내고 기록하지 않는다.
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const late = vi.fn<typeof fetch>().mockImplementation(async () => { started.resolve(); await release.promise; return modelResponse(multiFindings, "MAX_TOKENS"); });
+    const controller = new AbortController();
+    const pending = createShortsAnalysisHttp({ authenticate, env: { ...settings, DREAM_REFERENCE_SHORTS_GEMINI_MODEL: "gemini-2.5-flash" }, fetch: late, report })
+      .post(new Request(request(multiInput), { signal: controller.signal }));
+    await started.promise;
+    controller.abort();
+    release.resolve();
+    const cancelled = await pending;
+    expect([cancelled.status, await cancelled.text()]).toEqual([499, JSON.stringify({ error: "request_cancelled" })]);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+  });
+});

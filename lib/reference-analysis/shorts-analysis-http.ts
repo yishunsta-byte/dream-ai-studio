@@ -33,11 +33,56 @@ const providerResponse = z.object({
   })]).rest(z.unknown()),
 });
 
+// BACKEND-SHORTS-BATCH-RESPONSE-DIAGNOSTICS-F1-1207: 운영 묶음 분석이 502 invalid_response였는데 세 갈래(응답 구조·JSON·결과 규칙)가
+// 같은 응답이라 원인을 가릴 수 없었다. 묶음 요청에서만 갈래마다 고정 문구 한 줄을 남긴다. 알려진 종료 이유와 범위가 정해진 숫자만 싣고
+// 모델 출력·오류 메시지·검사 경로·영상 주소·키·모델 이름은 싣지 않는다. 응답·호출 수·재시도·토큰 설정은 그대로다.
+const finishReasons = ["STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+  "MALFORMED_FUNCTION_CALL", "IMAGE_SAFETY", "FINISH_REASON_UNSPECIFIED"] as const;
+const blockReasons = ["SAFETY", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "IMAGE_SAFETY", "BLOCK_REASON_UNSPECIFIED"] as const;
+export type ShortsAnalysisDiagnostic = {
+  stage: "envelope" | "json" | "schema";
+  videoCount: number;
+  finishReason: (typeof finishReasons)[number] | "other" | "missing";
+  blockReason: (typeof blockReasons)[number] | "other" | "missing";
+  candidateCount: number | null;
+  partsCount: number | null;
+  textLength: number | null;
+  promptTokens: number | null;
+  outputTokens: number | null;
+  thoughtTokens: number | null;
+  totalTokens: number | null;
+};
+const known = <T extends string>(values: readonly T[], value: unknown): T | "other" | "missing" =>
+  value === undefined || value === null ? "missing" : typeof value === "string" && (values as readonly string[]).includes(value) ? value as T : "other";
+const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 100_000_000 ? value : null;
+const field = (value: unknown, key: string): unknown =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined;
+function diagnose(stage: ShortsAnalysisDiagnostic["stage"], videoCount: number, raw: unknown): ShortsAnalysisDiagnostic {
+  const candidates = field(raw, "candidates");
+  const first = Array.isArray(candidates) ? candidates[0] : undefined;
+  const parts = field(field(first, "content"), "parts");
+  const texts = Array.isArray(parts) ? parts.filter(part => field(part, "thought") !== true).map(part => field(part, "text")) : null;
+  const usage = field(raw, "usageMetadata");
+  return {
+    stage, videoCount,
+    finishReason: known(finishReasons, field(first, "finishReason")),
+    blockReason: known(blockReasons, field(field(raw, "promptFeedback"), "blockReason")),
+    candidateCount: Array.isArray(candidates) ? count(candidates.length) : null,
+    partsCount: Array.isArray(parts) ? count(parts.length) : null,
+    textLength: texts ? count(texts.reduce<number>((total, text) => total + (typeof text === "string" ? text.length : 0), 0)) : null,
+    promptTokens: count(field(usage, "promptTokenCount")),
+    outputTokens: count(field(usage, "candidatesTokenCount")),
+    thoughtTokens: count(field(usage, "thoughtsTokenCount")),
+    totalTokens: count(field(usage, "totalTokenCount")),
+  };
+}
+
 const defaults = {
   authenticate: resolveServerAuth,
   env: process.env as Readonly<Record<string, string | undefined>>,
   fetch: globalThis.fetch,
   loadSettings: undefined as ((owner: string) => Promise<GeminiSettings | undefined>) | undefined,
+  report: (entry: ShortsAnalysisDiagnostic) => { console.warn("shorts_analysis_invalid_response", entry); },
 };
 
 // 운영 실측(2026-11-23): 공개 쇼츠 1편 직접 분석이 28초 상한에 걸려 504 timed_out이 났다.
@@ -237,19 +282,25 @@ export function createShortsAnalysisHttp(dependencies: Partial<typeof defaults> 
           },
         );
         if (!provider.ok) { const [error, status] = await providerFailure(provider); return json({ error }, status); }
-        const result = providerResponse.safeParse(await readProviderJson(provider, signal));
-        if (!result.success) return json({ error: "invalid_response" }, 502);
+        const raw = await readProviderJson(provider, signal);
+        // 묶음 요청만 갈래를 기록한다. 기록이 실패해도, 요청이 이미 끊겼어도 응답은 예전 그대로다.
+        const invalid = (stage: ShortsAnalysisDiagnostic["stage"]) => {
+          if (multi && !request.signal.aborted) try { deps.report(diagnose(stage, ids.length, raw)); } catch { /* 진단 실패는 결과에 영향 없음 */ }
+          return json({ error: "invalid_response" }, 502);
+        };
+        const result = providerResponse.safeParse(raw);
+        if (!result.success) return invalid("envelope");
         const content = result.data.candidates[0].content.parts
           .filter(part => !part.thought)
           .map(part => part.text ?? "")
           .join("");
         let output: unknown;
         try { output = JSON.parse(content); }
-        catch { return json({ error: "invalid_response" }, 502); }
+        catch { return invalid("json"); }
         const report = directVideoReport(output, model);
         if (multi) {
           const checked = shortsMultiAnalysisResultSchema.safeParse({ evidence: "youtube_video", videoIds: ids, findings: output, ...(report && { report }) });
-          if (!checked.success) return json({ error: "invalid_response" }, 502);
+          if (!checked.success) return invalid("schema");
           return json({ result: checked.data });
         }
         const findings = shortsFindingsSchema.safeParse(output);
