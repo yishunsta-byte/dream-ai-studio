@@ -928,3 +928,84 @@ describe("Shorts multi-video invalid_response diagnostics", () => {
     expect(report).not.toHaveBeenCalled();
   });
 });
+
+// SHORTS-BATCH-NEON-LOW-F1-1207: 2~3편 묶음 + 정확히 gemini-4-neon일 때만 thinkingConfig.thinkingLevel LOW. 나머지 요청 본문은 바이트 그대로다.
+describe("Shorts batch thinking level for gemini-4-neon", () => {
+  const ids = ["A1b2C3d4E5_", "B2c3D4e5F6-", "C3d4E5f6G7h"];
+  const urls = (count: number) => ids.slice(0, count).map(video => `https://www.youtube.com/shorts/${video}`);
+  const multiFindings = (count: number) => ({ ...findings, segments: Array.from({ length: count }, (_, index) => ({ video: index + 1, timestamp: `00:0${index + 1}`, evidence: `영상 ${index + 1}` })) });
+  const low = { responseMimeType: "application/json", maxOutputTokens: 8192, thinkingConfig: { thinkingLevel: "LOW" } };
+  const plain = { responseMimeType: "application/json", maxOutputTokens: 8192 };
+  async function send(model: string, body: unknown, reply: Response, options: { saved?: boolean; report?: (entry: unknown) => void } = {}) {
+    const provider = vi.fn<typeof fetch>().mockResolvedValueOnce(reply);
+    const http = createShortsAnalysisHttp({
+      authenticate, fetch: provider, ...(options.report && { report: options.report }),
+      ...(options.saved
+        ? { env: { DREAM_SITE_URL: site }, loadSettings: async () => ({ key: "saved-key", model }) }
+        : { env: { ...settings, DREAM_REFERENCE_SHORTS_GEMINI_MODEL: model } }),
+    });
+    const response = await http.post(request(body));
+    expect(provider).toHaveBeenCalledTimes(1);
+    const [url, init] = provider.mock.calls[0];
+    return { response, url: String(url), text: String(init?.body), sent: JSON.parse(String(init?.body)) };
+  }
+
+  it.each([2, 3])("%i편 묶음 + gemini-4-neon: 생각 수준 LOW만 더하고 상한 8,192·지시문·영상 입력·결과는 그대로", async count => {
+    const body = { urls: urls(count), authorized: true };
+    const neon = await send("gemini-4-neon", body, modelResponse(multiFindings(count)));
+    const other = await send("gemini-2.5-flash", body, modelResponse(multiFindings(count)));
+    expect(neon.url).toBe("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent");
+    expect(neon.sent.generationConfig).toEqual(low);
+    expect(Object.keys(neon.sent).sort()).toEqual(["contents", "generationConfig", "systemInstruction"]);
+    expect(neon.sent.systemInstruction).toEqual(other.sent.systemInstruction);
+    expect(neon.sent.contents).toEqual(other.sent.contents);
+    expect(other.sent.generationConfig).toEqual(plain);
+    expect(neon.response.status).toBe(200);
+    expect(await neon.response.json()).toEqual({ result: { evidence: "youtube_video", videoIds: ids.slice(0, count), findings: multiFindings(count) } });
+  });
+
+  it("관리자 저장 설정의 gemini-4-neon 묶음도 같은 LOW를 쓴다", async () => {
+    const saved = await send("gemini-4-neon", { urls: urls(2), authorized: true }, modelResponse(multiFindings(2)), { saved: true });
+    expect(saved.sent.generationConfig).toEqual(low);
+    expect(saved.response.status).toBe(200);
+  });
+
+  it("단건과 1편 묶음은 gemini-4-neon이어도 요청 본문이 다른 모델과 바이트까지 같다", async () => {
+    const single = await send("gemini-4-neon", input, modelResponse(findings));
+    const singleOther = await send("gemini-2.5-flash", input, modelResponse(findings));
+    expect(single.text).toBe(singleOther.text);
+    expect(single.sent.generationConfig).toEqual(plain);
+    expect(single.text).not.toContain("thinking");
+    expect(await single.response.json()).toEqual({ result: { evidence: "youtube_video", findings } });
+    const one = await send("gemini-4-neon", { urls: urls(1), authorized: true }, modelResponse(multiFindings(1)));
+    const oneOther = await send("gemini-2.5-flash", { urls: urls(1), authorized: true }, modelResponse(multiFindings(1)));
+    expect(one.text).toBe(oneOther.text);
+    expect(one.text).not.toContain("thinking");
+  });
+
+  it.each(["gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon-preview", "gemini-4-neon-001", "GEMINI-4-NEON",
+    "gemini-3-pro-preview", "gemini-2.5-flash", "gemini-exp-1206"])("다른 모델·해석 불가 이름 %s의 2편 묶음은 요청 본문이 바뀌지 않는다", async model => {
+    const body = { urls: urls(2), authorized: true };
+    const checked = await send(model, body, modelResponse(multiFindings(2)));
+    const reference = await send("gemini-2.5-flash", body, modelResponse(multiFindings(2)));
+    expect(checked.text).toBe(reference.text);
+    expect(checked.sent.generationConfig).toEqual(plain);
+  });
+
+  it("gemini-4-neon 묶음의 MAX_TOKENS는 502 invalid_response와 진단 1줄, 공급자 400은 provider_error이고 재시도는 없다", async () => {
+    const report = vi.fn<(entry: unknown) => void>();
+    const cut = await send("gemini-4-neon", { urls: urls(2), authorized: true },
+      Response.json({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{" }] } }],
+        usageMetadata: { promptTokenCount: 15024, candidatesTokenCount: 10, thoughtsTokenCount: 8182, totalTokenCount: 23216 } }), { report });
+    expect(cut.sent.generationConfig).toEqual(low);
+    expect([cut.response.status, await cut.response.text()]).toEqual([502, JSON.stringify({ error: "invalid_response" })]);
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0]).toMatchObject({ stage: "envelope", finishReason: "MAX_TOKENS", videoCount: 2, thoughtTokens: 8182 });
+
+    const rejected = await send("gemini-4-neon", { urls: urls(3), authorized: true },
+      Response.json({ error: { code: 400, status: "INVALID_ARGUMENT", message: "thinking level private detail" } }, { status: 400 }), { report });
+    expect(rejected.sent.generationConfig).toEqual(low);
+    expect([rejected.response.status, await rejected.response.text()]).toEqual([502, JSON.stringify({ error: "provider_error" })]);
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+});

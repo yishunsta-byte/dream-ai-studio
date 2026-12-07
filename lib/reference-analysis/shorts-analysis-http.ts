@@ -179,6 +179,13 @@ export function allowsMultipleYoutubeVideos(model: string): boolean {
 
 export const shortsAnalysisMaxOutputTokens = 8192;
 
+// SHORTS-BATCH-NEON-LOW-F1-1207: 운영 묶음 재시험(2편, gemini-4-neon)이 생각 7,916 + 출력 276 = 8,192로 MAX_TOKENS에 잘렸다.
+// 이 모델의 기본 생각 수준은 high이고 low를 지원한다(Google 모델 표). 출력 상한·지시문·결과 규칙은 그대로 두고,
+// 2~3편 묶음 + 정확히 gemini-4-neon일 때만 생각 수준을 LOW로 낮춘다. 단건과 다른 모델의 요청 본문은 바뀌지 않는다.
+export const shortsBatchLowThinkingModel = "gemini-4-neon";
+const batchThinking = (multi: boolean, videoCount: number, model: string) =>
+  multi && videoCount >= 2 && model === shortsBatchLowThinkingModel ? { thinkingConfig: { thinkingLevel: "LOW" } } : {};
+
 const watchUri = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const singleParts = (id: string) => [
   { fileData: { fileUri: watchUri(id) } },
@@ -277,7 +284,9 @@ export function createShortsAnalysisHttp(dependencies: Partial<typeof defaults> 
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: `${multi ? multiInstructions(ids.length) : instructions}\n${reportInstructions(multi)}` }] },
               contents: [{ role: "user", parts: multi ? multiParts(ids) : singleParts(ids[0]) }],
-              generationConfig: { responseMimeType: "application/json", maxOutputTokens: shortsAnalysisMaxOutputTokens },
+              generationConfig: {
+                responseMimeType: "application/json", maxOutputTokens: shortsAnalysisMaxOutputTokens, ...batchThinking(multi, ids.length, model),
+              },
             }),
           },
         );
