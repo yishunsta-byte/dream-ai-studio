@@ -39,6 +39,18 @@ const headers = { "cache-control": "private, no-store" } as const;
 const failure = (status: 401 | 403 | 503, code: string, error: string) => ({
   status, body: { code, error }, headers,
 });
+export const adminRenderQueueUnavailable = () =>
+  failure(503, "ADMIN_RENDER_QUEUE_UNAVAILABLE", "렌더 작업을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+// Authenticated and allowlisted, but not on the project HTTPS read approval list. Distinct from an empty queue.
+export const adminRenderQueueNotApproved = () =>
+  failure(403, "PROJECT_READ_NOT_APPROVED", "이 계정은 아직 렌더 작업 조회 승인을 받지 않았어요. 관리자에게 알려 주세요.");
+
+// ADMIN-RENDER-QUEUE-HTTPS-CANDIDATE-1208: the HTTPS profile row maps to the same payload as the local read.
+export function adminRenderJobFromHttps(job: Readonly<{ jobId: string; projectId: string; projectTitle: string; status: Status;
+  createdAt: string; updatedAt: string; finishedAt: string | null }>): AdminRenderJob {
+  return { jobId: job.jobId, projectId: job.projectId, projectTitle: job.projectTitle, status: job.status,
+    statusLabel: statusLabels[job.status], createdAt: job.createdAt, updatedAt: job.updatedAt, finishedAt: job.finishedAt };
+}
 
 // Call from a trusted server entry point with the existing allowlisted Auth
 // resolver and explicitly chosen project read pool. No account ID enters from a request.
@@ -75,6 +87,6 @@ export async function readAdminRenderQueue({ resolveAuth, getPool }: Dependencie
     }, { mode: "read-only-repeatable-read" });
     return { status: 200 as const, body: { jobs }, headers };
   } catch {
-    return failure(503, "ADMIN_RENDER_QUEUE_UNAVAILABLE", "렌더 작업을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.");
+    return adminRenderQueueUnavailable();
   }
 }

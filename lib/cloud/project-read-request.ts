@@ -11,7 +11,7 @@ type Options =
   | { cookieMode: "render"; resolveLegacyAuth: LegacyAuth; expectedUserId?: string };
 
 const unavailable = async () => projectReadFailure(projectReadError("PROJECT_READ_UNAVAILABLE"));
-const failedRead = Object.freeze({ list: unavailable, get: unavailable });
+const failedRead = Object.freeze({ list: unavailable, get: unavailable, renderQueue: unavailable });
 
 export function createAppProjectReadRequest(options: Options) {
   if (process.env.DREAM_PROJECT_READ_BACKEND !== "supabase-https") {

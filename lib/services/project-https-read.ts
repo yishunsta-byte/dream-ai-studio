@@ -126,6 +126,25 @@ function detailDto(row: z.infer<typeof detailed>, requested: string) {
   return { project, snapshot, inputs, states: checkedStages(states, row.id) };
 }
 
+// ADMIN-RENDER-QUEUE-HTTPS-CANDIDATE-1208: project_read.render_queue returns exactly one row for the caller.
+export const renderQueueLimit = 50;
+const queuedJob = z.object({
+  jobId: id, projectId: id, projectTitle: z.string(),
+  status: z.enum(["queued", "running", "succeeded", "failed", "canceled"]),
+  createdAt: timestamp, updatedAt: timestamp, finishedAt: timestamp.nullable(),
+}).strict();
+const renderQueueRow = z.object({ approved: z.boolean(), jobs: z.array(queuedJob).max(renderQueueLimit) }).strict();
+export type RenderQueueRead = Readonly<{ approved: boolean; jobs: readonly z.infer<typeof queuedJob>[] }>;
+
+function renderQueueDto(row: z.infer<typeof renderQueueRow>): RenderQueueRead {
+  // Unapproved callers see no projects through the v1 policies, so any job here is a broken contract.
+  if (!row.approved && row.jobs.length) throw noRead();
+  if (new Set(row.jobs.map(job => job.jobId)).size !== row.jobs.length) throw noRead();
+  // The view orders by the stored microsecond time and id; the millisecond text may tie, never rise.
+  if (row.jobs.some((job, index) => index > 0 && job.createdAt > row.jobs[index - 1].createdAt)) throw noRead();
+  return { approved: row.approved, jobs: row.jobs };
+}
+
 const listSelect = "id,title,menuId,menuLabel,aspect,lengthSec,updatedAt,states,jobs";
 const detailSelect = "id,project,snapshot,inputs,states";
 
@@ -218,6 +237,13 @@ export function createProjectHttpsReadRequest(options: Options) {
       requireCompleteRange(range, projects.length);
       if (!projects.length) throw projectReadError("NOT_FOUND");
       return detailDto(projects[0], normalized);
+    }),
+    renderQueue: () => execute(async verified => {
+      const query = new URLSearchParams({ select: "approved,jobs" });
+      const { data, range } = await rows(`/rest/v1/render_queue?${query}`, verified);
+      const queue = z.array(renderQueueRow).length(1).parse(data);
+      requireCompleteRange(range, 1);
+      return renderQueueDto(queue[0]);
     }),
   });
 }
