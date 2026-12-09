@@ -9,6 +9,7 @@ import { analysisResultsSection, useAdminSection } from "./admin-navigation";
 import { homeSectionId, reviewSectionId, styleDnaPath } from "./admin-paths";
 import { stageOf, type PublicationList } from "./publication-model";
 import { readStyleDnaLibrary } from "./style-dna-client";
+import { queueProblemFromResponse } from "./admin-render-queue-state";
 import hub from "./admin.module.css";
 import styles from "./admin-operations-home.module.css";
 
@@ -23,14 +24,16 @@ const RECENT_LIMIT = 5;
 const time = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
 const jobStatuses = new Set(["queued", "running", "succeeded", "failed", "canceled"]);
 
-export type HomeQueue = { kind: "loading" | "unavailable" | "denied" | "failed" } | { kind: "ready"; total: number; active: number; failed: number };
-export type HomeLibrary = { kind: "loading" | "unavailable" | "denied" | "failed" } | { kind: "ready"; items: StyleDnaSummary[] };
+export type HomeQueue = { kind: "loading" | "unavailable" | "denied" | "notApproved" | "failed" } | { kind: "ready"; total: number; active: number; failed: number };
+export type HomeLibrary = { kind: "loading" | "unavailable" | "denied" | "forbidden" | "failed" } | { kind: "ready"; items: StyleDnaSummary[] };
 
 /** 렌더 대기열 응답을 홈 카드 값으로 바꾼다(형식이 틀리면 실패, 건수를 지어내지 않음). */
 export async function readHomeQueue(response: Response): Promise<HomeQueue> {
-  if (response.status === 401 || response.status === 403) return { kind: "denied" };
-  if (response.status === 503) return { kind: "unavailable" };
-  if (!response.ok) return { kind: "failed" };
+  if (!response.ok) {
+    // DESIGN-RENDER-QUEUE-UI-1209 후속: 미승인 403은 "승인 대기"로, 그 밖의 401·403은 "볼 수 없음"으로 나눈다.
+    const problem = queueProblemFromResponse(response.status, response.status === 403 ? await response.json().catch(() => null) : null);
+    return { kind: problem === "notApproved" ? "notApproved" : problem === "login" || problem === "forbidden" ? "denied" : problem };
+  }
   const body = await response.json().catch(() => null) as { jobs?: unknown } | null;
   if (!Array.isArray(body?.jobs) || body.jobs.length > 50) return { kind: "failed" };
   const statuses = body.jobs.map(job => (job && typeof job === "object" && "status" in job ? String(job.status) : ""));
@@ -49,7 +52,8 @@ async function loadLibrary(signal: AbortSignal): Promise<HomeLibrary> {
   try {
     const outcome = await readStyleDnaLibrary(signal);
     if (outcome.kind === "ok") return { kind: "ready", items: [...outcome.items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, RECENT_LIMIT) };
-    if (outcome.kind === "login" || outcome.kind === "forbidden") return { kind: "denied" };
+    if (outcome.kind === "login") return { kind: "denied" };
+    if (outcome.kind === "forbidden") return { kind: "forbidden" };
     return { kind: outcome.kind };
   } catch { return { kind: "failed" }; }
 }
@@ -63,9 +67,10 @@ function Stat({ label, value, detail, href, tone }: { label: string; value: stri
 }
 
 export const queueValue = (queue: HomeQueue, pick: "active" | "failed") => queue.kind === "ready" ? `${queue[pick]}건`
-  : { loading: "확인 중", unavailable: "연결 안 됨", denied: "볼 수 없음", failed: "불러오지 못함" }[queue.kind];
+  : { loading: "확인 중", unavailable: "연결 안 됨", denied: "볼 수 없음", notApproved: "승인 대기", failed: "불러오지 못함" }[queue.kind];
 const queueDetail = (queue: HomeQueue) => queue.kind === "ready" ? `내 최근 렌더 작업 ${queue.total}건 기준(최대 50건)`
-  : queue.kind === "loading" ? "렌더 대기열을 조회하고 있어요" : "렌더 대기열 목록에서 확인";
+  : queue.kind === "loading" ? "렌더 대기열을 조회하고 있어요"
+  : queue.kind === "notApproved" ? "운영 관리자에게 조회 승인을 요청해 주세요" : "렌더 대기열 목록에서 확인";
 
 /** 검수 대기 카드: 화면을 연 시점의 게시 큐 첫 목록에서 검수 대기 단계 수. 미연결·실패는 그대로. */
 export function reviewStat(publications: PublicationList) {
@@ -78,6 +83,7 @@ export function reviewStat(publications: PublicationList) {
 function RecentRecords({ library, retry }: { library: HomeLibrary; retry: () => void }) {
   if (library.kind === "loading") return <p role="status" className={hub.note}>최근 이미지 분석 기록을 불러오고 있어요.</p>;
   if (library.kind === "unavailable") return <p className={hub.note}>이미지 분석 보관함에 연결할 수 없어요.</p>;
+  if (library.kind === "forbidden") return <p className={hub.note}>이 계정에는 이미지 분석 기록을 볼 권한이 없어요. 운영 관리자에게 확인해 주세요.</p>;
   if (library.kind === "denied") return <p className={hub.note}>기록을 볼 수 없어요. 관리자 계정으로 다시 로그인해 주세요. <a className={hub.link} href="/admin/login">관리자 로그인</a></p>;
   if (library.kind === "failed") return <div className={styles.recordProblem}>
     <p className={hub.note}>최근 이미지 분석 기록을 불러오지 못했어요.</p>

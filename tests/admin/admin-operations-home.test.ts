@@ -66,6 +66,12 @@ describe("작업 상태 카드 값(예시 숫자 없음)", () => {
     expect(await readHomeQueue(json(503, { code: "unavailable" }))).toEqual({ kind: "unavailable" });
     expect(queueValue({ kind: "unavailable" }, "active")).toBe("연결 안 됨");
     for (const status of [401, 403]) expect(await readHomeQueue(json(status, {}))).toEqual({ kind: "denied" });
+    // DESIGN-RENDER-QUEUE-UI-1209 후속: 미승인 403만 승인 대기, 다른 403 코드와 401 코드는 볼 수 없음.
+    const notApproved = await readHomeQueue(json(403, { code: "PROJECT_READ_NOT_APPROVED", error: "…" }));
+    expect(notApproved).toEqual({ kind: "notApproved" });
+    expect(queueValue(notApproved, "active")).toBe("승인 대기");
+    expect(await readHomeQueue(json(403, { code: "AUTH_FORBIDDEN" }))).toEqual({ kind: "denied" });
+    expect(await readHomeQueue(json(401, { code: "PROJECT_READ_NOT_APPROVED" }))).toEqual({ kind: "denied" });
     expect(await readHomeQueue(json(500, {}))).toEqual({ kind: "failed" });
     expect(await readHomeQueue(json(200, { jobs: [{ status: "mystery" }] }))).toEqual({ kind: "failed" });
     expect(await readHomeQueue(json(200, { jobs: Array.from({ length: 51 }, () => ({ status: "queued" })) }))).toEqual({ kind: "failed" });
@@ -76,5 +82,16 @@ describe("작업 상태 카드 값(예시 숫자 없음)", () => {
     const source = readFileSync("components/admin/admin-operations-home.tsx", "utf8");
     expect(source).not.toMatch(/네온 오키드|루프 사운드|사막 질주|오늘의 작업 예시|3건|2건|1건/);
     expect(source).not.toMatch(/console\./);
+  });
+});
+
+describe("DESIGN-RENDER-QUEUE-UI-1209 후속: 이미지 분석 기록 칸 권한 안내", () => {
+  it("권한 거절(403)은 로그인 링크 없이 권한 안내, 로그인 만료만 다시 로그인", () => {
+    const source = readFileSync("components/admin/admin-operations-home.tsx", "utf8");
+    const forbidden = source.split("\n").find(line => line.includes('library.kind === "forbidden"')) ?? "";
+    expect(forbidden).toContain("볼 권한이 없어요");
+    expect(forbidden).not.toContain("/admin/login");
+    expect(source).toContain('if (outcome.kind === "forbidden") return { kind: "forbidden" };');
+    expect(source).not.toContain('outcome.kind === "login" || outcome.kind === "forbidden"');
   });
 });
