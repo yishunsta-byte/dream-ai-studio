@@ -30,13 +30,17 @@ export function markVerifiedAdmin() {
   if (current) current.verified = true;
 }
 
-type Connectable<C> = { connect(): Promise<C>; idleCount?: number; totalCount?: number; waitingCount?: number };
+type Connectable<C> = { connect(): Promise<C>; idleCount?: number; totalCount?: number; waitingCount?: number;
+  options?: { max?: number } };
 
 // pg Pool의 상태 값으로 연결 출처를 적는다: 놀던 연결 재사용(reuse), 새로 맺음(new), 앞 요청을 기다림(wait).
+// 풀이 이미 꽉 찼으면(열린·여는 중 연결 수 ≥ max) 대기자가 아직 0이어도 첫 대기자다(Tester 재현: max 1 점유 뒤 첫 요청).
 export async function timedConnect<C>(name: Extract<TimingName, `${string}-conn`>, pool: Connectable<C>): Promise<C> {
   if (!collector.getStore()) return pool.connect();
   const idle = pool.idleCount ?? 0, waiting = pool.waitingCount ?? 0;
-  const desc = idle > waiting ? "reuse" : waiting > 0 || idle > 0 ? "wait" : "new";
+  const max = pool.options?.max, total = pool.totalCount;
+  const full = typeof max === "number" && typeof total === "number" && total >= max;
+  const desc = idle > waiting ? "reuse" : waiting > 0 || idle > 0 || full ? "wait" : "new";
   const startedAt = performance.now();
   try { return await pool.connect(); }
   finally { recordTiming(name, startedAt, desc); }

@@ -94,6 +94,8 @@ describe("timedConnect", () => {
     [{ idleCount: 1, waitingCount: 0 }, "reuse"],
     [{ idleCount: 0, waitingCount: 0 }, "new"],
     [{ idleCount: 0, waitingCount: 2 }, "wait"],
+    [{ idleCount: 0, waitingCount: 0, totalCount: 1, options: { max: 1 } }, "wait"],
+    [{ idleCount: 0, waitingCount: 0, totalCount: 1, options: { max: 2 } }, "new"],
     [{}, "new"],
   ])("labels %o as %s", async (state, label) => {
     const client = {};
@@ -103,6 +105,37 @@ describe("timedConnect", () => {
       return new Response("");
     });
     expect(entries(await handler()).find(item => item.startsWith("cred-conn"))).toMatch(new RegExp(`;desc=${label}$`));
+  });
+
+  it("labels a real pg Pool's first queued request as wait once the pool is full (Tester PG17 reproduction)", async () => {
+    const { Pool } = await import("pg");
+    // 실제 pg-pool 계산(totalCount·idleCount·waitingCount)을 쓰고 연결 객체만 네트워크 없는 대역으로 둔다.
+    class OfflineClient extends EventEmitter {
+      _queryable = true;
+      _ending = false;
+      connect(callback?: (error?: Error) => void) { if (callback) { setImmediate(() => callback()); return; } return Promise.resolve(); }
+      query() { return Promise.resolve({ rows: [], rowCount: 0 }); }
+      end(callback?: () => void) { if (callback) { setImmediate(callback); return; } return Promise.resolve(); }
+    }
+    const pool = new Pool({ max: 1, Client: OfflineClient as never });
+    const held = await pool.connect();
+    const request = withServerTiming(async () => {
+      markVerifiedAdmin();
+      const client = await timedConnect<import("pg").PoolClient>("sdna-conn", pool);
+      expect(client).toBe(held);
+      client.release();
+      return new Response("ok");
+    });
+    expect([pool.totalCount, pool.idleCount, pool.waitingCount]).toEqual([1, 0, 0]);
+    const first = request();
+    const second = request();
+    expect(pool.waitingCount).toBe(2);
+    held.release();
+    const queued = await Promise.all([first, second]);
+    const after = await request();
+    const label = (response: Response) => /sdna-conn;dur=[\d.]+;desc=([a-z]+)/.exec(response.headers.get("server-timing") ?? "")?.[1];
+    expect([...queued, after].map(label)).toEqual(["wait", "wait", "reuse"]);
+    await pool.end();
   });
 
   it("records a failed connect and passes the error on", async () => {
