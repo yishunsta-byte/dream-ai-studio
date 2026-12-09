@@ -75,7 +75,7 @@ for (const width of [390, 1440]) {
   await wait(() => {
     const queue = document.querySelector("#admin-render-queue");
     const jobs = [...queue.querySelectorAll("li")];
-    return jobs.length === 50 && queue.innerText.includes("격리 환경") &&
+    return jobs.length === 50 && queue.innerText.includes("내 최근 렌더 작업 50건") &&
       jobs.every(row => !row.innerText.includes("other account title")) &&
       ["대기", "진행 중", "성공", "실패", "취소"].every(state => jobs.some(row => row.innerText.includes(state)));
   });
