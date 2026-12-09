@@ -1,6 +1,7 @@
 import "server-only";
 import { authMode, authReady, isAllowedEmail } from "./config";
 import { createSupabaseServer } from "./server";
+import { markVerifiedAdmin, recordTiming } from "../observability/server-timing";
 
 // 서버 인증 공통 판별(T-191, B4-PROJECT-READ-CONTRACT 2장).
 // Backend actor는 이 결과의 verified.userId만 쓴다. 이메일→UUID 매핑, 요청 owner_id·헤더·쿠키 원문은 믿지 않는다.
@@ -15,7 +16,17 @@ const denied = (status: 401 | 403 | 503, code: ServerAuthDeniedCode): ServerAuth
 
 // 순서: 로그인 꺼짐 → 설정 → Supabase 연결·getUser 1회 → 오류/사용자 없음 → 허용 이메일 → UUID 형식.
 // 결과를 모듈 전역에 저장하지 않는다(요청마다 새로 판별). 화면 그리기 안 공유는 render.ts의 React cache만 쓴다.
+// Server-Timing 계측(BACKEND-ADMIN-SERVER-TIMING-1209): 감싼 관리자 경로에서만 auth 시간을 남기고,
+// 허용 관리자(verified)일 때만 응답에 헤더가 붙는다. 판별 결과는 바뀌지 않는다.
 export async function resolveServerAuth(): Promise<ServerAuthResult> {
+  const startedAt = performance.now();
+  const result = await resolveServerAuthOnce();
+  recordTiming("auth", startedAt, result.kind);
+  if (result.kind === "verified") markVerifiedAdmin();
+  return result;
+}
+
+async function resolveServerAuthOnce(): Promise<ServerAuthResult> {
   if (authMode() === "off") return { kind: "local" };
   if (!authReady()) return denied(503, "AUTH_UNAVAILABLE");
   try {

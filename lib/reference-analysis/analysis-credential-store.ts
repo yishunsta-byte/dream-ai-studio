@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { supabasePublicConfig } from "../auth/config";
+import { recordTiming, timedConnect } from "../observability/server-timing";
 import { credentialGroup, credentialKey, credentialModels, credentialTestMap, credentialTestResult, geminiCredentialKey, modelId,
   type CredentialGroup, type CredentialModels, type CredentialTest, type GeminiProgram } from "./analysis-credential-contract";
 import { isStyleDnaEngineModel, styleDnaEngine, type StyleDnaEngine, type StyleDnaEngineBasis, type StyleDnaEngineCredentialMetadata,
@@ -146,9 +147,10 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     // 빌린 연결이 거래 중(예: whileCurrent가 결과 저장을 기다리는 동안) 끊기면 pg가 연결 객체에 error 이벤트를 낸다.
     // 듣는 곳이 없으면 프로세스 예외가 되므로 받아서 그 연결을 버리고, 거래는 아래 catch에서 저장소 오류로 끝난다.
     const dropped = () => { broken = true; };
+    const startedAt = performance.now();
     try {
       const id = z.guid().parse(owner).toLowerCase();
-      client = await pool.connect();
+      client = await timedConnect<PoolClient>("cred-conn", pool);
       client.on("error", dropped);
       await client.query(readOnly ? "BEGIN READ ONLY" : "BEGIN");
       await client.query("SET LOCAL search_path = pg_catalog; SET LOCAL statement_timeout = '3s'; SET LOCAL lock_timeout = '2s'");
@@ -170,6 +172,7 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     } finally {
       client?.removeListener("error", dropped);
       client?.release(broken);
+      recordTiming("cred-tx", startedAt, readOnly ? "read" : "write");
     }
   }
 

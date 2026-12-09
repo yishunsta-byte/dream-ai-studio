@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { supabasePublicConfig } from "../auth/config";
+import { recordTiming, timedConnect } from "../observability/server-timing";
 import { measureComparisonSpots, summarizeComparisonSpots } from "./style-dna-comparison";
 import { styleDnaGenerationRequestModel, styleDnaTrendLimit, type StyleDnaGenerationRequestModel, type StyleDnaComparison, type StyleDnaComparisonCommand,
   type StyleDnaComparisonTrend, type StyleDnaRecord, type StyleDnaRevision, type StyleDnaSummary,
@@ -161,7 +162,8 @@ async function saveComparison(client: PoolClient, owner: string, record: StoredR
 export function createStyleDnaStore(pool: Pick<Pool, "connect">) {
   async function transaction<T>(owner: string, write: boolean, run: (client: PoolClient) => Promise<T>) {
     const id = z.guid().parse(owner);
-    const client = await pool.connect();
+    const startedAt = performance.now();
+    const client = await timedConnect<PoolClient>("sdna-conn", pool);
     let broken = false;
     try {
       await client.query(write ? "BEGIN" : "BEGIN READ ONLY");
@@ -177,7 +179,10 @@ export function createStyleDnaStore(pool: Pick<Pool, "connect">) {
     } catch (error) {
       try { await client.query("ROLLBACK"); } catch { broken = true; }
       throw error;
-    } finally { client.release(broken); }
+    } finally {
+      client.release(broken);
+      recordTiming("sdna-tx", startedAt, write ? "write" : "read");
+    }
   }
 
   async function saveChange(client: PoolClient, owner: string, change: Change): Promise<Outcome> {
