@@ -7,6 +7,7 @@ import type { ServerAuthResult } from "../auth/resolve";
 import { jsonObject } from "../db/json";
 import { projectDisplayState, stageOrder } from "../domain/stages";
 import { menuSnapshotSchema } from "../menus/snapshot";
+import { markVerifiedAdmin, recordTiming } from "../observability/server-timing";
 import { projectReadError, projectReadFailure } from "./postgres/project-read-errors";
 
 type Options = Readonly<{
@@ -171,7 +172,17 @@ export function createProjectHttpsReadRequest(options: Options) {
     return response;
   }
 
+  // Server-Timing: 쿠키 세션 확인과 토큰 본인 확인을 합친 시간을 auth로 남기고, 둘 다 통과했을 때만
+  // 허용 관리자로 표시한다(감싼 관리자 경로 밖에서는 아무것도 하지 않음). 판정은 바꾸지 않는다.
   async function authenticate(): Promise<Access> {
+    const startedAt = performance.now();
+    const result = await authenticateOnce();
+    recordTiming("auth", startedAt, "failure" in result ? "denied" : "verified");
+    if (!("failure" in result)) markVerifiedAdmin();
+    return result;
+  }
+
+  async function authenticateOnce(): Promise<Access> {
     try {
       signal?.throwIfAborted();
       const { auth, accessToken } = await resolveAccess();

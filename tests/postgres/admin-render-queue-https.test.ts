@@ -87,6 +87,29 @@ describe("project HTTPS render queue read", () => {
     expect(reply).toMatchObject({ status: 503, body: { code: "PROJECT_READ_UNAVAILABLE" } });
   });
 
+  it("marks Server-Timing only after the cookie session and the token owner check both pass", async () => {
+    const { withServerTiming } = await import("../../lib/observability/server-timing");
+    const timed = (request: ReturnType<typeof setup>["request"]) => withServerTiming(async () => {
+      const reply = await request.renderQueue();
+      return Response.json(reply.body, { status: reply.status === 200 && !reply.body.approved ? 403 : reply.status });
+    })();
+    const approved = await timed(setup(data([{ approved: true, jobs: [] }])).request);
+    expect(approved.status).toBe(200);
+    expect(approved.headers.get("server-timing")).toMatch(/(^|, )auth;dur=[\d.]+;desc=verified(, |$)/);
+    const unapproved = await timed(setup(data([{ approved: false, jobs: [] }])).request);
+    expect(unapproved.status).toBe(403);
+    expect(unapproved.headers.get("server-timing")).toMatch(/auth;dur=[\d.]+;desc=verified/);
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ msg: "bad" }, { status: 401 }));
+    const rejected = createProjectHttpsReadRequest({ project: { ref, origin, profile, publicKey },
+      resolveAccess: async () => ({ auth, accessToken: token() }), fetcher });
+    const anonymous = await timed(rejected);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("server-timing")).toBeNull();
+    const signedOut = createProjectHttpsReadRequest({ project: { ref, origin, profile, publicKey },
+      resolveAccess: async () => ({ auth: { kind: "denied", status: 401, code: "AUTH_REQUIRED" } }), fetcher });
+    expect((await timed(signedOut)).headers.get("server-timing")).toBeNull();
+  });
+
   it("allows equal millisecond text in the stored order", async () => {
     const tie = [job(1, { jobId: uuid(9) }), job(1, { jobId: uuid(3) })];
     expect((await setup(data([{ approved: true, jobs: tie }])).request.renderQueue()).status).toBe(200);
