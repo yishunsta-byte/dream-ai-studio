@@ -10,6 +10,8 @@ import { credentialGroup, credentialKey, credentialModels, credentialTestMap, cr
 import { isStyleDnaEngineModel, styleDnaEngine, type StyleDnaEngine, type StyleDnaEngineBasis, type StyleDnaEngineCredentialMetadata,
   type StyleDnaEngineCredentialWrite } from "./style-dna-engine-credential-contract";
 import { styleDnaGenerationKey, styleDnaGenerationProvider, type StyleDnaGenerationProvider } from "./style-dna-generation-credential-contract";
+import { devkitCheckShape, devkitKit, devkitServiceKey, type DevkitCheck } from "../devkit/devkit-contract";
+import type { DevkitKit } from "../devkit/backup-bundle";
 
 type PoolLike = Pick<Pool, "connect">;
 type KeyRing = { primary: string; keys: Readonly<Record<string, Buffer>> };
@@ -46,11 +48,39 @@ export type StyleDnaGenerationCredentialStore = {
   write(owner: string, provider: StyleDnaGenerationProvider, apiKey: string, expectedVersion: number): Promise<RegisteredGeneration | "stale">;
 };
 
+// DEVKIT-ADMIN-1210: 배포키트 사이트(키트 Supabase 관리자 키 포함). 키는 다른 저장소와 같은 키 고리·AES-256-GCM으로
+// 봉인하고 AAD는 owner+kit+version+key_id. 목록은 복호화하지 않는다. 키트 HTTP 동안에는 이 저장소의 연결을 잡지 않도록
+// open(짧은 거래)→HTTP→recordCheck/recordBackup(짧은 거래)로 나눠 쓴다.
+export type DevkitSiteMeta = {
+  version: number; siteUrl: string; supabaseUrl: string | null; keySaved: boolean;
+  lastCheck: DevkitCheck | null; lastBackupAt: string | null; updatedAt: string;
+};
+export type DevkitBackupMeta = { id: string; createdAt: string; kitVersion: string; sha256: string; sizeBytes: number;
+  tableCounts: Record<string, number>; storagePath: string };
+export type DevkitSiteStore = {
+  list(owner: string): Promise<Partial<Record<DevkitKit, DevkitSiteMeta>>>;
+  backups(owner: string, kit: DevkitKit, limit: number): Promise<DevkitBackupMeta[]>;
+  /** 키트 한 개의 사이트와 최근 백업 기록을 거래 하나(연결 한 번)로 읽는다. */
+  detail(owner: string, kit: DevkitKit, limit: number): Promise<{ site: DevkitSiteMeta | undefined; backups: DevkitBackupMeta[] }>;
+  findBackup(owner: string, kit: DevkitKit, sha256: string): Promise<DevkitBackupMeta | undefined>;
+  open(owner: string, kit: DevkitKit): Promise<(DevkitSiteMeta & { serviceKey: string | null }) | undefined>;
+  write(owner: string, kit: DevkitKit, input: { siteUrl: string; supabaseUrl: string | null; serviceKey?: string | null },
+    expectedVersion: number): Promise<DevkitSiteMeta | "stale" | "invalid_input">;
+  recordCheck(owner: string, kit: DevkitKit, version: number, check: DevkitCheck): Promise<boolean>;
+  recordBackup(owner: string, kit: DevkitKit, version: number,
+    backup: Omit<DevkitBackupMeta, "createdAt">): Promise<boolean>;
+};
+
 const role = "dream_gemini_app";
 const table = "dream_gemini_credentials.credentials";
 const youtubeTable = "dream_gemini_credentials.youtube_credentials";
 const engineTable = "dream_gemini_credentials.style_dna_engine_credentials";
 const generationTable = "dream_gemini_credentials.style_dna_generation_credentials";
+const devkitSitesTable = "dream_gemini_credentials.devkit_sites";
+const devkitBackupsTable = "dream_gemini_credentials.devkit_backups";
+const devkitColumns = "kit,version,site_url,supabase_url,key_id,last_check,last_backup_at,updated_at";
+const devkitBackupColumns = "id,kit_version,table_counts,sha256,size_bytes,storage_path,created_at";
+const DEVKIT_KEY_CIPHERTEXT_MAX = 2048;
 const unavailable = () => new Error("Analysis credential store unavailable");
 const metadataColumns = "provider_group,models,version,updated_at,key_id,last_test";
 const keyName = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
@@ -67,6 +97,14 @@ const engineRow = keyRow.extend({ provider: styleDnaEngine, model_id: modelId })
   .refine(row => isStyleDnaEngineModel(row.provider, row.model_id));
 const generationColumns = "provider,version,updated_at,key_id";
 const generationRow = keyRow.extend({ provider: styleDnaGenerationProvider });
+const devkitRow = z.object({
+  kit: devkitKit, version: z.number().int().min(1).max(2_147_483_647), site_url: z.string(), supabase_url: z.string().nullable(),
+  key_id: keyName.nullable(), last_check: z.unknown(), last_backup_at: z.date().nullable(), updated_at: z.date(),
+});
+const devkitBackupRow = z.object({
+  id: z.guid(), kit_version: z.string(), table_counts: z.record(z.string(), z.number().int().min(0)), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  size_bytes: z.union([z.string().regex(/^\d{1,15}$/), z.number().int()]), storage_path: z.string(), created_at: z.date(),
+});
 
 export function readGeminiCredentialKeyRing(value: string): KeyRing {
   if (value.length > 4096) throw unavailable();
@@ -99,6 +137,29 @@ const youtubeAad = (owner: string, version: number, keyId: string) =>
 const engineAad = (owner: string, provider: StyleDnaEngine, version: number, model: string, keyId: string) =>
   Buffer.from(JSON.stringify(["dream-style-dna-engine-credential-v1", owner.toLowerCase(), provider, version, model, keyId]));
 
+const devkitAad = (owner: string, kit: DevkitKit, version: number, keyId: string) =>
+  Buffer.from(JSON.stringify(["dream-devkit-site-credential-v1", owner.toLowerCase(), kit, version, keyId]));
+
+function devkitMeta(row: z.infer<typeof devkitRow>, ring: KeyRing): DevkitSiteMeta {
+  if (row.key_id !== null) keyFor(ring, row.key_id);
+  const check = devkitCheckShape.safeParse(row.last_check);
+  return { version: row.version, siteUrl: row.site_url, supabaseUrl: row.supabase_url, keySaved: row.key_id !== null,
+    lastCheck: check.success ? check.data : null, lastBackupAt: row.last_backup_at?.toISOString() ?? null,
+    updatedAt: row.updated_at.toISOString() };
+}
+
+function devkitBackupMeta(raw: unknown): DevkitBackupMeta {
+  const row = devkitBackupRow.parse(raw);
+  return { id: row.id, createdAt: row.created_at.toISOString(), kitVersion: row.kit_version, sha256: row.sha256,
+    sizeBytes: Number(row.size_bytes), tableCounts: row.table_counts, storagePath: row.storage_path };
+}
+
+function openDevkitKey(owner: string, raw: Record<string, unknown>, row: z.infer<typeof devkitRow>, ring: KeyRing) {
+  if (row.key_id === null) return null;
+  return openKey(raw, keyFor(ring, row.key_id), devkitAad(owner, row.kit, row.version, row.key_id), devkitServiceKey,
+    DEVKIT_KEY_CIPHERTEXT_MAX);
+}
+
 const generationAad = (owner: string, provider: StyleDnaGenerationProvider, version: number, keyId: string) =>
   Buffer.from(JSON.stringify(["dream-style-dna-generation-credential-v1", owner.toLowerCase(), provider, version, keyId]));
 
@@ -110,8 +171,10 @@ function sealKey(apiKey: string, ring: KeyRing, associatedData: Buffer, keyForma
   return [ring.primary, nonce, ciphertext, cipher.getAuthTag()] as const;
 }
 
-function openKey({ nonce, ciphertext, tag }: Record<string, unknown>, key: Buffer, associatedData: Buffer, keyFormat = credentialKey) {
-  if (!Buffer.isBuffer(nonce) || nonce.length !== 12 || !Buffer.isBuffer(ciphertext) || ciphertext.length > 256 ||
+// maxCiphertext: 암호문 바이트 상한(기본 256, 공급자 API 키). 더 긴 키(배포키트 Supabase 관리자 키, 2048)는 부르는 쪽이 넘긴다.
+function openKey({ nonce, ciphertext, tag }: Record<string, unknown>, key: Buffer, associatedData: Buffer, keyFormat = credentialKey,
+  maxCiphertext = 256) {
+  if (!Buffer.isBuffer(nonce) || nonce.length !== 12 || !Buffer.isBuffer(ciphertext) || ciphertext.length > maxCiphertext ||
       !Buffer.isBuffer(tag) || tag.length !== 16) throw unavailable();
   const cipher = createDecipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(associatedData);
@@ -193,6 +256,11 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
         const row = generationRow.parse(raw);
         return [row.provider, keyVersionMetadata(row, ring)];
       })) as Partial<Record<StyleDnaGenerationProvider, RegisteredGeneration>> },
+    devkit: { sql: `SELECT ${devkitColumns} FROM ${devkitSitesTable} WHERE owner_id=$1`,
+      parse: (rows: unknown[]) => Object.fromEntries(rows.map(raw => {
+        const row = devkitRow.parse(raw);
+        return [row.kit, devkitMeta(row, ring)];
+      })) as Partial<Record<DevkitKit, DevkitSiteMeta>> },
   };
   type SettingsKind = keyof typeof settingsReads;
   type SettingsValue<K extends SettingsKind> = ReturnType<(typeof settingsReads)[K]["parse"]>;
@@ -361,7 +429,72 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
       return result.rows[0] ? keyVersionMetadata(generationRow.parse(result.rows[0]), ring) : "stale";
     }),
   };
-  return { gemini, youtube, engines, generators };
+  const devkit: DevkitSiteStore = {
+    list: owner => readSettings(owner, "devkit"),
+    backups: (owner, kit, limit) => transaction(owner, true, async client => {
+      const { rows } = await client.query(`SELECT ${devkitBackupColumns} FROM ${devkitBackupsTable}
+        WHERE owner_id=$1 AND kit=$2 ORDER BY created_at DESC LIMIT $3`, [owner, kit, Math.max(1, Math.min(50, limit))]);
+      return rows.map(devkitBackupMeta);
+    }),
+    detail: (owner, kit, limit) => transaction(owner, true, async client => {
+      const { rows: [raw] } = await client.query(`SELECT ${devkitColumns} FROM ${devkitSitesTable} WHERE owner_id=$1 AND kit=$2`, [owner, kit]);
+      const { rows } = await client.query(`SELECT ${devkitBackupColumns} FROM ${devkitBackupsTable}
+        WHERE owner_id=$1 AND kit=$2 ORDER BY created_at DESC LIMIT $3`, [owner, kit, Math.max(1, Math.min(50, limit))]);
+      return { site: raw ? devkitMeta(devkitRow.parse(raw), ring) : undefined, backups: rows.map(devkitBackupMeta) };
+    }),
+    findBackup: (owner, kit, sha256) => transaction(owner, true, async client => {
+      const { rows: [raw] } = await client.query(`SELECT ${devkitBackupColumns} FROM ${devkitBackupsTable}
+        WHERE owner_id=$1 AND kit=$2 AND sha256=$3 ORDER BY created_at DESC LIMIT 1`, [owner, kit, sha256]);
+      return raw ? devkitBackupMeta(raw) : undefined;
+    }),
+    open: (owner, kit) => transaction(owner, true, async client => {
+      const { rows: [raw] } = await client.query(`SELECT ${devkitColumns},nonce,ciphertext,tag FROM ${devkitSitesTable}
+        WHERE owner_id=$1 AND kit=$2`, [owner, kit]);
+      if (!raw) return;
+      const row = devkitRow.parse(raw);
+      return { ...devkitMeta(row, ring), serviceKey: openDevkitKey(owner, raw, row, ring) };
+    }),
+    write: (owner, kit, { siteUrl, supabaseUrl, serviceKey }, expectedVersion) => transaction(owner, false, async client => {
+      let key = serviceKey;
+      if (key === undefined) {
+        if (expectedVersion === 0) key = null;
+        else {
+          const { rows: [raw] } = await client.query(`SELECT ${devkitColumns},nonce,ciphertext,tag FROM ${devkitSitesTable}
+            WHERE owner_id=$1 AND kit=$2 AND version=$3`, [owner, kit, expectedVersion]);
+          if (!raw) return "stale";
+          key = openDevkitKey(owner, raw, devkitRow.parse(raw), ring);
+        }
+      }
+      if (key !== null && supabaseUrl === null) return "invalid_input";
+      const version = expectedVersion + 1;
+      const sealed = key === null ? [null, null, null, null]
+        : sealKey(key, ring, devkitAad(owner, kit, version, ring.primary), devkitServiceKey);
+      const args = [owner, kit, version, siteUrl, supabaseUrl, ...sealed];
+      const result = expectedVersion === 0
+        ? await client.query(`INSERT INTO ${devkitSitesTable}(owner_id,kit,version,site_url,supabase_url,key_id,nonce,ciphertext,tag)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (owner_id,kit) DO NOTHING RETURNING ${devkitColumns}`, args)
+        : await client.query(`UPDATE ${devkitSitesTable} SET version=$3,site_url=$4,supabase_url=$5,key_id=$6,nonce=$7,ciphertext=$8,tag=$9,
+            last_check='{}'::jsonb,updated_at=clock_timestamp() WHERE owner_id=$1 AND kit=$2 AND version=$10 RETURNING ${devkitColumns}`,
+          [...args, expectedVersion]);
+      return result.rows[0] ? devkitMeta(devkitRow.parse(result.rows[0]), ring) : "stale";
+    }),
+    recordCheck: (owner, kit, version, check) => transaction(owner, false, async client => {
+      const parsed = devkitCheckShape.parse(check);
+      const result = await client.query(`UPDATE ${devkitSitesTable} SET last_check=$4::jsonb
+        WHERE owner_id=$1 AND kit=$2 AND version=$3`, [owner, kit, version, JSON.stringify(parsed)]);
+      return result.rowCount === 1;
+    }),
+    recordBackup: (owner, kit, version, backup) => transaction(owner, false, async client => {
+      const touched = await client.query(`UPDATE ${devkitSitesTable} SET last_backup_at=clock_timestamp()
+        WHERE owner_id=$1 AND kit=$2 AND version=$3`, [owner, kit, version]);
+      if (touched.rowCount !== 1) return false;
+      await client.query(`INSERT INTO ${devkitBackupsTable}(id,owner_id,kit,kit_version,table_counts,sha256,size_bytes,storage_path)
+        VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`, [backup.id, owner, kit, backup.kitVersion, JSON.stringify(backup.tableCounts),
+        backup.sha256, backup.sizeBytes, backup.storagePath]);
+      return true;
+    }),
+  };
+  return { gemini, youtube, engines, generators, devkit };
 }
 
 export function createGeminiCredentialStore(pool: PoolLike, ring: KeyRing): GeminiCredentialStore {
@@ -408,6 +541,10 @@ export function openRuntimeYouTubeCredentialStore(): YouTubeCredentialStore | nu
 
 export function openRuntimeStyleDnaEngineCredentialStore(): StyleDnaEngineCredentialStore | null {
   return openRuntimeAnalysisCredentialStores()?.engines ?? null;
+}
+
+export function openRuntimeDevkitSiteStore(): DevkitSiteStore | null {
+  return openRuntimeAnalysisCredentialStores()?.devkit ?? null;
 }
 
 export function openRuntimeStyleDnaGenerationCredentialStore(): StyleDnaGenerationCredentialStore | null {
