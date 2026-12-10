@@ -21,6 +21,7 @@ import { SeedreamGenerationError, seedreamEstimate, seedreamFailureStatus, seedr
   type SeedreamCredential, type SeedreamCredentials, type SeedreamEstimate, type SeedreamGenerator } from "./style-dna-seedream-provider";
 import { FluxGenerationError, fluxEstimate, fluxOutput, fluxReferenceDimensions, fluxTestModel, type FluxGenerator } from "./style-dna-flux-provider";
 import { falEstimate, falOutput, falRoutes, type FalGenerator, type FalModel } from "./style-dna-fal-provider";
+import { replicateEstimate, replicateModel, replicateOutput, type ReplicateGenerator } from "./style-dna-replicate-provider";
 import { gptImageEstimate, gptImageModelId, gptImageOutput, gptImageTestModel, type GptImageGenerator } from "./style-dna-gpt-image-provider";
 import { runtimeImageGenerators } from "./style-dna-generation-runtime";
 
@@ -116,7 +117,8 @@ async function readAnalysisInput(request: Request) {
 }
 
 // Seedream 5.5 시험 입력(계약 styleDnaGeneratedTest). 생성기가 있을 때만 받는다(기본 앱은 생성 키 저장소에 지연 연결).
-type ImageGenerators = { seedream?: SeedreamGenerator; flux?: FluxGenerator; gptImage?: GptImageGenerator; fal?: FalGenerator };
+type ImageGenerators = { seedream?: SeedreamGenerator; flux?: FluxGenerator; gptImage?: GptImageGenerator; fal?: FalGenerator;
+  replicate?: ReplicateGenerator };
 type TestInput = { options: StyleDnaTestOptions | StyleDnaGeneratedTestOptions | StyleDnaFluxTestOptions | StyleDnaGptImageTestOptions;
   upload?: { bytes: Buffer; mime: string; sha256: string } };
 
@@ -124,7 +126,8 @@ async function readTestInput(request: Request, generators?: ImageGenerators): Pr
   const paid = (raw: unknown, reference: boolean) => {
     // 직접 연결 요청은 그 공급자 생성기가, 중계(route) 요청은 그 중계 생성기가 있어야 받는다.
     const served = (parsed: { success: boolean; data?: { route?: string } }, direct: unknown) =>
-      parsed.success && (parsed.data?.route === "fal" ? Boolean(generators?.fal) : Boolean(direct));
+      parsed.success && (parsed.data?.route === "fal" ? Boolean(generators?.fal)
+        : parsed.data?.route === "replicate" ? Boolean(generators?.replicate) : Boolean(direct));
     const seedream = (reference ? styleDnaGeneratedTestWithReference : styleDnaGeneratedTest).safeParse(raw);
     if (served(seedream, generators?.seedream)) return seedream;
     const flux = (reference ? styleDnaFluxTestWithReference : styleDnaFluxTest).safeParse(raw);
@@ -190,6 +193,17 @@ async function falListing(owner: string, fal: FalGenerator): Promise<StyleDnaGen
       size: falOutput.size, aspectRatio: "1:1" as const, credentialVersion: saved.version,
       estimate: { priceTable: none.priceTable, currency: "USD" as const, unit: "micros" as const, withoutReference: none.totalMicros, withReference: one.totalMicros } };
   });
+}
+
+// Replicate 중계 줄(BACKEND-FAL-REPLICATE-1210 3단계): FLUX.2 pro 한 줄만(Replicate에 Seedream 5.5 없음).
+async function replicateListing(owner: string, replicate: ReplicateGenerator): Promise<StyleDnaGenerationModelSetting[]> {
+  const saved = await (replicate.credentials.metadata ? replicate.credentials.metadata(owner) : replicate.credentials.open(owner)).catch(() => undefined);
+  if (!saved || !Number.isInteger(saved.version) || saved.version < 1) return [];
+  const info = styleDnaGeneratedModels[fluxTestModel];
+  const none = replicateEstimate(), one = replicateEstimate(replicateOutput);
+  return [{ id: fluxTestModel, label: info.label, vendor: info.vendor, provider: "replicate", route: "replicate", modelId: replicateModel,
+    size: replicateOutput.size, aspectRatio: "1:1", credentialVersion: saved.version,
+    estimate: { priceTable: none.priceTable, currency: "USD", unit: "micros", withoutReference: none.totalMicros, withReference: one.totalMicros } }];
 }
 
 async function runGeneration(work: () => Promise<Change>): Promise<Change> {
@@ -336,11 +350,13 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
     const flux = deps.imageGenerators?.flux;
     const gptImage = deps.imageGenerators?.gptImage;
     const fal = deps.imageGenerators?.fal;
-    return seedream || flux || gptImage || fal ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
+    const replicate = deps.imageGenerators?.replicate;
+    return seedream || flux || gptImage || fal || replicate ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
       seedream && generationListing(owner, seedream.credentials, seedreamTestModel, seedreamEstimate(0), seedreamEstimate(1)),
       flux && generationListing(owner, flux.credentials, fluxTestModel, fluxEstimate(), fluxEstimate(fluxOutput)),
       gptImage && usageGenerationListing(owner, gptImage.credentials),
       fal && falListing(owner, fal),
+      replicate && replicateListing(owner, replicate),
     ])).flatMap(items => items ?? []) : undefined;
   }
 
@@ -575,6 +591,30 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
                 estimate, billing: "unconfirmed" } };
             return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
           }, id, model, true);
+      }
+
+      // Replicate 중계(FLUX.2 pro만): 계약이 Seedream의 route를 fal로만 받으므로 여기 오는 모델은 flux-2-pro다.
+      if (paid?.route === "replicate" && paid.model === fluxTestModel) {
+        const replicate = deps.imageGenerators?.replicate;
+        if (!replicate) return problem("invalid_input", 400);
+        const prepared = await prepare();
+        if (prepared.kind === "failure") return paidPreparationFailure(prepared);
+        const dimensions = prepared.image ? await fluxReferenceDimensions(prepared.image).catch(() => undefined) : undefined;
+        if (prepared.image && !dimensions) return problem("invalid_reference", 400);
+        const estimate = replicateEstimate(dimensions);
+        if (estimate.totalMicros !== paid.expectedCostMicros) return styleDnaJson({ code: "estimate_changed", estimate }, 409);
+        return executeGenerator(owner, store, requestId, credentialVersion,
+          [`test-${fluxTestModel}-replicate-v1`, id, intent, prepared.prompt, prepared.basis, estimate], replicate.credentials, async credential => {
+            if (prepared.record.tests.length >= styleDnaLibraryLimit) return failure("limit_reached", 409);
+            const result = await replicate.adapter.generate({ apiKey: credential.apiKey, prompt: prepared.prompt, reference: prepared.image,
+              outerSignal: request.signal });
+            const testId = v7();
+            const test: StyleDnaTestResult = { id: testId, revision: prepared.prior.revision, model: fluxTestModel, createdAt: stamp(),
+              original: prepared.record.original, image: imageDto(result.image, id, testId), basis: prepared.basis,
+              generation: { provider: "replicate", modelId: replicateModel, size: replicateOutput.size, png: result.png, usage: result.usage,
+                estimate, billing: "unconfirmed" } };
+            return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
+          }, id, fluxTestModel, true);
       }
 
       // GPT Image 2.6(usage 기반): 누르기 전 금액이 없어 금액 재확인(409 estimate_changed) 단계가 없다.

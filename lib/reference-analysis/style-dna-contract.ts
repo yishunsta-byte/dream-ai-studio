@@ -89,18 +89,20 @@ export const styleDnaTestWithReference = styleDnaTest.extend({
 // credentialVersion은 그 공급자 키의 등록 버전이다(Gemini 버전 아님). 장당 상한은 두지 않는다(주인님 결정 2026-11-25).
 // route(BACKEND-FAL-REPLICATE-1210): 없으면 직접 연결(BytePlus·BFL, 옛 화면 그대로), "fal"이면 fal.ai 중계로 같은 모델을 부른다.
 // 경로는 요청 지문에 들어가므로 같은 요청 번호를 다른 경로로 다시 보내면 409로 멈춘다(다른 공급자로 새지 않음).
-export const styleDnaGenerationRoute = z.enum(["fal"]);
+// "replicate"는 FLUX.2 pro에만 있다(Replicate에 Seedream 5.5 없음, 주인님 결정 2026-12-10: Seedream은 fal로만).
+export const styleDnaGenerationRoute = z.enum(["fal", "replicate"]);
 export type StyleDnaGenerationRoute = z.infer<typeof styleDnaGenerationRoute>;
 export const styleDnaGeneratedTest = styleDnaTest.extend({
   model: z.literal("seedream-5.5"), aspectRatio: z.literal("1:1").optional(), expectedCostMicros: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
-  route: styleDnaGenerationRoute.optional(),
+  route: z.literal("fal").optional(),
 });
 export const styleDnaGeneratedTestWithReference = styleDnaGeneratedTest.extend({
   attachImage: z.literal(false).default(false), customReferenceSha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type StyleDnaGeneratedTestOptions = z.infer<typeof styleDnaGeneratedTest>;
-export const styleDnaFluxTest = styleDnaGeneratedTest.extend({ model: z.literal("flux-2-pro") });
-export const styleDnaFluxTestWithReference = styleDnaGeneratedTestWithReference.extend({ model: z.literal("flux-2-pro") });
+export const styleDnaFluxTest = styleDnaGeneratedTest.extend({ model: z.literal("flux-2-pro"), route: styleDnaGenerationRoute.optional() });
+export const styleDnaFluxTestWithReference = styleDnaGeneratedTestWithReference.extend({ model: z.literal("flux-2-pro"),
+  route: styleDnaGenerationRoute.optional() });
 export type StyleDnaFluxTestOptions = z.infer<typeof styleDnaFluxTest>;
 // GPT Image 2.6(usage 기반): 고정 금액이 없어 expectedCostMicros 대신 billing: "usage_based"를 받는다.
 // 엄격 객체라 금액 칸을 함께 보내거나, 고정가 모델에 billing을 보내면 400 invalid_input이다(금액 재확인 409 단계 없음).

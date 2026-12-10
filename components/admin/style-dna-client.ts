@@ -131,7 +131,8 @@ export function generationCostText(generation: StyleDnaGeneration | StyleDnaUsag
 }
 /** 생성 모델 표기: 프롬프트 전용 대상 'GPT Image 2.6'과 구분해 생성 모델은 sunburst까지 적는다. */
 export const generationModelLabel = (id: string, label: string) => id === "gpt-image-2.6" ? `${label} · sunburst` : label;
-const providerName: Record<StyleDnaGeneration["provider"] | "openai", string> = { byteplus: "BytePlus", bfl: "Black Forest Labs", openai: "OpenAI", fal: "fal.ai" };
+const providerName: Record<StyleDnaGeneration["provider"] | "openai", string> = { byteplus: "BytePlus", bfl: "Black Forest Labs", openai: "OpenAI", fal: "fal.ai",
+  replicate: "Replicate" };
 /** 결과 출처 한 줄: 공급자·모델 ID·크기·예상 금액·과금 미확정. 생성 출처가 없는 Gemini 결과는 Gemini 시험 모델로 적는다. */
 export function generationText(test: Pick<StyleDnaTestResult, "model"> & { generation?: unknown }) {
   const generation = readGeneration(test.generation, test.model);

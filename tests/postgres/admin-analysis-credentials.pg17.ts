@@ -366,7 +366,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         DREAM_ANALYSIS_CREDENTIALS_DB_URL: dsn("dream_gemini_app", secrets.gemini), DREAM_ANALYSIS_CREDENTIALS_DB_CA: cert,
         DREAM_ANALYSIS_CREDENTIALS_KEYS: keyring, DREAM_STYLE_DNA_DB_URL: dsn("dream_style_dna_app", secrets.style), DREAM_STYLE_DNA_DB_CA: cert,
         P202_SYNTHETIC: JSON.stringify({ authOrigin, appOrigin: origin, dbHost, dbPort: port, authPort: (auth.address() as { port: number }).port,
-          cert: certFile, control, calls, png: join(root, "seedream.b64"), keys: [...seedreamKeys.slice(0, 2), ...bflKeys.slice(0, 2), ...openaiGenKeys.slice(0, 2), falKeys[0]].map(keyTag) }) };
+          cert: certFile, control, calls, png: join(root, "seedream.b64"), keys: [...seedreamKeys.slice(0, 2), ...bflKeys.slice(0, 2), ...openaiGenKeys.slice(0, 2), falKeys[0], "r8_SyntheticReplicateToken0123456789abcd"].map(keyTag) }) };
       for (const [name, value] of Object.entries(profile)) if (value === null) delete env[name]; else env[name] = value;
       const child = spawn(process.execPath, ["g-start.cjs"], { cwd: app, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
@@ -983,6 +983,50 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         flux: { created: fluxFal.status, provider: fluxGen.provider, modelId: fluxGen.modelId }, sameRequestOtherRoute: switched.status,
         steps: steps.map(item => item.slice(0, 2).join(" ")), downloadCarriedKey: false, unknownKey: code(falRejected), ledger: falLedger.map(row => row.generation_model) });
 
+      // 13-4) BACKEND-FAL-REPLICATE-1210 3단계: Replicate 경로 생성(FLUX.2 pro만, 합성 Replicate 대역).
+      const repCalls = async () => (await readCalls()).filter(entry => entry.kind === "replicate");
+      const repRecord = "0190b0b0-0000-7000-8000-0000000fa102", repTestPath = `/api/admin/style-dna/${repRecord}/test-image`;
+      await db.query("INSERT INTO dream_style_dna.records(owner_id,id,revision,document) VALUES($1,$2,2,$3::jsonb)",
+        [A, repRecord, JSON.stringify({ ...document, id: repRecord })]);
+      const repBody = (model: string, expectedCostMicros: number, requestId: string = randomUUID(), extra: Record<string, unknown> = {}) => ({ requestId,
+        authorized: true, credentialVersion: 1, revision: 2, model, subject: "a red bicycle", route: "replicate", expectedCostMicros, ...extra });
+      const repNoKey = await call(repTestPath, { method: "POST", body: repBody("flux-2-pro", 30_000) });
+      const repPut = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: replicateKey } });
+      assert.equal(repPut.status, 200, repPut.text);
+      const repRowsListed = (generation(await call(listPath)) as unknown as FalRow[]).filter(item => item.route === "replicate");
+      assert.deepEqual(repRowsListed.map(item => [item.id, item.provider, item.modelId, item.credentialVersion, item.estimate.withoutReference, item.estimate.withReference]),
+        [["flux-2-pro", "replicate", "black-forest-labs/flux-2-pro", 1, 30_000, 45_000]]);
+      const repSeedream = await call(repTestPath, { method: "POST", body: repBody("seedream-5.5", 30_000) });
+      const repChanged = await call(repTestPath, { method: "POST", body: repBody("flux-2-pro", 20_000) });
+      const repId = randomUUID();
+      const repMade = await call(repTestPath, { method: "POST", body: repBody("flux-2-pro", 30_000, repId) });
+      assert.equal(repMade.status, 201, repMade.text);
+      const repGen = (repMade.body.test as { generation: Record<string, unknown> }).generation;
+      const repReplay = await call(repTestPath, { method: "POST", body: repBody("flux-2-pro", 30_000, repId) });
+      const repCallsAfter = (await repCalls()).length;
+      const bflBeforeSwitch = (await readCalls()).filter(entry => entry.kind === "bfl").length;
+      const repSwitched = await call(repTestPath, { method: "POST", body: repBody("flux-2-pro", 30_000, repId, { route: undefined }) });
+      const bflAfterSwitch = (await readCalls()).filter(entry => entry.kind === "bfl").length;
+      const sentRep = await repCalls();
+      const repSteps = sentRep.map(entry => [entry.step, String(entry.path ?? "").replace(/[a-z0-9]{26}$/, "<id>"), entry.key]);
+      assert.deepEqual([code(repNoKey), code(repSeedream), code(repChanged), repReplay.status, (assert.deepEqual(repReplay.body, repMade.body), true),
+        repSwitched.status, repCallsAfter, (await repCalls()).length, bflAfterSwitch - bflBeforeSwitch],
+        ["503:not_configured", "400:invalid_input", "409:estimate_changed", 200, true, 409, 3, 3, 0]);
+      assert.deepEqual(repSteps, [["submit", "/v1/models/black-forest-labs/flux-2-pro/predictions", keyTag(replicateKey)],
+        ["poll", "/v1/predictions/<id>", keyTag(replicateKey)], ["download", "", keyTag(replicateKey)]]);
+      assert.deepEqual([sentRep[0].width, sentRep[0].height, sentRep[0].aspect, sentRep[0].format, sentRep[0].cancelAfter, sentRep[0].images],
+        [1024, 1024, "custom", "png", "45s", 0]);
+      assert.deepEqual([repGen.provider, repGen.modelId, (repGen.estimate as { priceTable: string }).priceTable],
+        ["replicate", "black-forest-labs/flux-2-pro", "replicate-flux-2-pro-2026-12-10"]);
+      const repLedger = (await db.query("SELECT generation_model FROM dream_style_dna.requests WHERE id = $1::uuid", [repId])).rows;
+      assert.deepEqual(repLedger.map(row => row.generation_model), ["flux-2-pro"]);
+      assert(!repMade.text.includes(replicateKey) && !repReplay.text.includes(replicateKey));
+      out("replicate-generation", { stage: "http+seed", noKey: code(repNoKey), listed: repRowsListed.map(item => `${item.id}@${item.route}`),
+        seedreamOnReplicate: code(repSeedream), estimateChanged: code(repChanged),
+        flux: { created: repMade.status, replay: repReplay.status, provider: repGen.provider, modelId: repGen.modelId },
+        sameRequestOtherRoute: repSwitched.status, steps: repSteps.map(item => item.slice(0, 2).join(" ")), downloadCarriedKey: "replicate.delivery only",
+        cancelAfter: sentRep[0].cancelAfter, ledger: repLedger.map(row => row.generation_model) });
+
       // 14) P2-02 A1 공급자 원본 보존(style-dna/0006_provider_originals). 표가 없을 때 저장된 FLUX 시험(위 단계)은 providerImage가 없다.
       type Kept = { id: string; providerImage?: { mime: string; sha256: string; width: number; height: number; byteLength: number } };
       const legacyTests = ((await call(`/api/admin/style-dna/${bflRecord}`)).body.record as { tests: Kept[] }).tests;
@@ -1213,6 +1257,22 @@ globalThis.fetch=async(input,init)=>{
   }
   if(url.origin==="https://v3.fal.media"&&request.method==="GET"){
     log({kind:"fal",step:"download",auth:request.headers.has("authorization")});
+    return new Response(Buffer.from(fs.readFileSync(setup.png,"utf8"),"base64"),{headers:{"content-type":"image/png"}});
+  }
+  if(url.origin==="https://api.replicate.com"&&url.pathname==="/v1/models/black-forest-labs/flux-2-pro/predictions"&&request.method==="POST"){
+    const input=JSON.parse(await request.text()).input;
+    log({kind:"replicate",step:"submit",key:keyOf(request),path:url.pathname,width:input.width,height:input.height,aspect:input.aspect_ratio,format:input.output_format,cancelAfter:request.headers.get("cancel-after"),images:Array.isArray(input.input_images)?input.input_images.length:0});
+    if(!setup.keys.includes(keyOf(request)))return Response.json({detail:"Unauthenticated"},{status:401});
+    const id=crypto.randomUUID().replace(/-/g,"").slice(0,26);
+    return Response.json({id,status:"starting",urls:{get:"https://api.replicate.com/ignored",cancel:"https://api.replicate.com/ignored"}},{status:201});
+  }
+  if(url.origin==="https://api.replicate.com"&&request.method==="GET"&&/^\\/v1\\/predictions\\/[a-z0-9]+$/.test(url.pathname)){
+    log({kind:"replicate",step:"poll",key:keyOf(request),path:url.pathname});
+    const id=url.pathname.split("/").pop();
+    return Response.json({id,status:"succeeded",output:"https://replicate.delivery/xezq/"+id+"/out.png"});
+  }
+  if(url.origin==="https://replicate.delivery"&&request.method==="GET"){
+    log({kind:"replicate",step:"download",key:keyOf(request),path:""});
     return new Response(Buffer.from(fs.readFileSync(setup.png,"utf8"),"base64"),{headers:{"content-type":"image/png"}});
   }
   if(url.origin==="https://api.openai.com"&&(url.pathname==="/v1/images/generations"||url.pathname==="/v1/images/edits")&&request.method==="POST"){

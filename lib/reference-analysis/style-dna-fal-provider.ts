@@ -62,7 +62,7 @@ function mediaUrl(raw: string) {
   return url;
 }
 
-async function boundedResponse(response: Response, limit: number, signal: AbortSignal) {
+export async function boundedResponse(response: Response, limit: number, signal: AbortSignal) {
   if (Number(response.headers.get("content-length")) > limit) {
     void response.body?.cancel().catch(() => {});
     throw new Error("Oversized provider response");
@@ -72,7 +72,7 @@ async function boundedResponse(response: Response, limit: number, signal: AbortS
   return bytes;
 }
 
-async function json(response: Response, signal: AbortSignal): Promise<unknown> {
+export async function providerJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     void response.body?.cancel().catch(() => {});
     throw new Error("Invalid provider response type");
@@ -81,12 +81,12 @@ async function json(response: Response, signal: AbortSignal): Promise<unknown> {
 }
 
 // 끝난 요청의 오류 분류: 내용 정책이면 content_rejected, 그 밖은 provider_rejected(둘 다 결과 확정 실패).
-function completedFailure(error: unknown, type: unknown): StyleDnaGenerationFailure {
+export function completedFailure(error: unknown, type: unknown): StyleDnaGenerationFailure {
   const text = `${typeof type === "string" ? type : ""} ${typeof error === "string" ? error : ""}`.toLowerCase();
   return /content|policy|nsfw|safety|moderat/.test(text) ? "content_rejected" : "provider_rejected";
 }
 
-async function referenceUri(reference: Buffer) {
+export async function referenceUri(reference: Buffer) {
   const { format } = await sharp(reference, { limitInputPixels: 16 * 1024 ** 2 }).metadata();
   if (format !== "webp" && format !== "png" && format !== "jpeg") throw new FluxGenerationError("generation_not_sent", false);
   return `data:image/${format};base64,${reference.toString("base64")}`;
@@ -122,7 +122,7 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
         throw new FluxGenerationError("generation_submission_unknown", true);
       }
       received = true;
-      const { request_id: id } = accepted.parse(await json(response, signal));
+      const { request_id: id } = accepted.parse(await providerJson(response, signal));
       let done = false;
       for (let checks = 0; checks < 80 && !done; checks++) {
         signal.throwIfAborted();
@@ -134,7 +134,7 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
           if (polled.status !== 404 && polled.status !== 429 && polled.status < 500) throw new FluxGenerationError("generation_result_lost", true);
           continue;
         }
-        const state = status.parse(await json(polled, signal));
+        const state = status.parse(await providerJson(polled, signal));
         if (state.status !== "COMPLETED") continue;
         if (state.error !== undefined && state.error !== null) throw new FluxGenerationError(completedFailure(state.error, state.error_type), false);
         done = true;
@@ -146,7 +146,7 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
         if (result.status === 422) throw new FluxGenerationError("provider_rejected", false);
         throw new FluxGenerationError("generation_result_lost", true);
       }
-      const download = mediaUrl(output.parse(await json(result, signal)).images[0].url);
+      const download = mediaUrl(output.parse(await providerJson(result, signal)).images[0].url);
       signal.throwIfAborted();
       // 결과 이미지 주소는 공개 주소다: 키를 싣지 않는다.
       const file = await send(download.href, { ...fetchOptions, headers: { accept: "image/png" } });
