@@ -9,12 +9,12 @@ import { credentialGroup, credentialKey, credentialModels, credentialTestMap, cr
   type CredentialGroup, type CredentialModels, type CredentialTest, type GeminiProgram } from "./analysis-credential-contract";
 import { isStyleDnaEngineModel, styleDnaEngine, type StyleDnaEngine, type StyleDnaEngineBasis, type StyleDnaEngineCredentialMetadata,
   type StyleDnaEngineCredentialWrite } from "./style-dna-engine-credential-contract";
-import { styleDnaGenerationKey, styleDnaGenerationProvider, type StyleDnaGenerationProvider } from "./style-dna-generation-credential-contract";
+import { styleDnaGenerationKeyFor, styleDnaGenerationProvider, type StyleDnaGenerationProvider } from "./style-dna-generation-credential-contract";
 import { devkitCheckShape, devkitKit, devkitServiceKey, type DevkitCheck } from "../devkit/devkit-contract";
 import type { DevkitKit } from "../devkit/backup-bundle";
 
 type PoolLike = Pick<Pool, "connect">;
-type KeyRing = { primary: string; keys: Readonly<Record<string, Buffer>> };
+export type KeyRing = { primary: string; keys: Readonly<Record<string, Buffer>> };
 type Metadata = { group: CredentialGroup; models: CredentialModels; version: number; updatedAt: string;
   lastTest: Partial<Record<GeminiProgram, CredentialTest>> };
 type Opened = Metadata & { apiKey: string };
@@ -117,7 +117,7 @@ export function readGeminiCredentialKeyRing(value: string): KeyRing {
   })) };
 }
 
-function keyFor(ring: KeyRing, id: string) {
+export function keyFor(ring: KeyRing, id: string) {
   if (!Object.hasOwn(ring.keys, id)) throw unavailable();
   return ring.keys[id];
 }
@@ -163,7 +163,9 @@ function openDevkitKey(owner: string, raw: Record<string, unknown>, row: z.infer
 const generationAad = (owner: string, provider: StyleDnaGenerationProvider, version: number, keyId: string) =>
   Buffer.from(JSON.stringify(["dream-style-dna-generation-credential-v1", owner.toLowerCase(), provider, version, keyId]));
 
-function sealKey(apiKey: string, ring: KeyRing, associatedData: Buffer, keyFormat = credentialKey) {
+// 키 봉인·열기는 같은 키 고리·AES-256-GCM 규칙을 다른 저장소(배포키트 devkit_sites, analysis-credentials 0008)도 쓰도록 내보낸다.
+// 키 형식 검사(keyFormat)는 늘 부르는 쪽이 정한다.
+export function sealKey(apiKey: string, ring: KeyRing, associatedData: Buffer, keyFormat = credentialKey) {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", keyFor(ring, ring.primary), nonce);
   cipher.setAAD(associatedData);
@@ -172,7 +174,7 @@ function sealKey(apiKey: string, ring: KeyRing, associatedData: Buffer, keyForma
 }
 
 // maxCiphertext: 암호문 바이트 상한(기본 256, 공급자 API 키). 더 긴 키(배포키트 Supabase 관리자 키, 2048)는 부르는 쪽이 넘긴다.
-function openKey({ nonce, ciphertext, tag }: Record<string, unknown>, key: Buffer, associatedData: Buffer, keyFormat = credentialKey,
+export function openKey({ nonce, ciphertext, tag }: Record<string, unknown>, key: Buffer, associatedData: Buffer, keyFormat = credentialKey,
   maxCiphertext = 256) {
   if (!Buffer.isBuffer(nonce) || nonce.length !== 12 || !Buffer.isBuffer(ciphertext) || ciphertext.length > maxCiphertext ||
       !Buffer.isBuffer(tag) || tag.length !== 16) throw unavailable();
@@ -409,7 +411,7 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
       if (!raw) return;
       const row = generationRow.parse(raw);
       return { ...keyVersionMetadata(row, ring),
-        apiKey: openKey(raw, keyFor(ring, row.key_id), generationAad(owner, row.provider, row.version, row.key_id), styleDnaGenerationKey) };
+        apiKey: openKey(raw, keyFor(ring, row.key_id), generationAad(owner, row.provider, row.version, row.key_id), styleDnaGenerationKeyFor(row.provider)) };
     }),
     // 결과 저장 거래가 커밋될 때까지 키 행을 잡아 두어, 그 사이 회전(버전 증가)이 끼어들지 못하게 한다.
     whileCurrent: (owner, provider, version, run) => transaction(owner, false, async client => {
@@ -420,7 +422,7 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     write: (owner, provider, apiKey, expectedVersion) => transaction(owner, false, async client => {
       const version = expectedVersion + 1;
       const args = [owner, provider, version,
-        ...sealKey(apiKey, ring, generationAad(owner, provider, version, ring.primary), styleDnaGenerationKey)];
+        ...sealKey(apiKey, ring, generationAad(owner, provider, version, ring.primary), styleDnaGenerationKeyFor(provider))];
       const result = expectedVersion === 0
         ? await client.query(`INSERT INTO ${generationTable}(owner_id,provider,version,key_id,nonce,ciphertext,tag)
             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (owner_id,provider) DO NOTHING RETURNING ${generationColumns}`, args)

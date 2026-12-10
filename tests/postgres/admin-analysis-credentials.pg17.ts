@@ -865,6 +865,64 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         rollback: { ledgerBlocked: "STYLE_DNA_GPT_IMAGE_HAS_HISTORY", keysBlocked: "STYLE_DNA_GENERATION_ROLLBACK_OPENAI_KEYS",
           notInstalled: "STYLE_DNA_GENERATION_ROLLBACK_0006_NOT_INSTALLED", afterKeysRemoved: afterRollback6, openaiPutAfterRollback: code(rolledPut6) } });
 
+      // 13-2) BACKEND-FAL-REPLICATE-1210 0007: fal·replicate 공급자 추가(키 등록만, 공급자 호출 0).
+      // fal 키는 "<키 ID>:<비밀값>"(콜론 하나), Replicate 토큰은 공통 규칙. 키가 없는 계정·옛 화면에는 두 칸이 나가지 않는다.
+      const falKey = "0f3c2a1e-9b7d-4c55-8e21-6a0b9c8d7e6f:0123456789abcdef0123456789abcdef";
+      const replicateKey = "r8_SyntheticReplicateToken0123456789abcd";
+      const relayRows = async () => (await db.query(`SELECT provider, version FROM dream_gemini_credentials.style_dna_generation_credentials
+        WHERE provider IN ('fal','replicate') ORDER BY provider`)).rows;
+      const install7 = await sqlFile("analysis-credentials/0007_fal_replicate_generation.sql");
+      const rollback7 = await sqlFile("analysis-credentials/rollback_0007.sql");
+      const checks0006Only = await checksOf();
+      const callsBefore7 = (await readCalls()).length;
+      const before0007 = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey } });
+      const getBefore7 = Object.keys((await call(genPath)).body.providers as object);
+      await assert.rejects(db.query(rollback7), /STYLE_DNA_GENERATION_ROLLBACK_0007_NOT_INSTALLED/);
+      await db.query("ROLLBACK").catch(() => undefined);
+      await db.query(install7);
+      await db.query(install7);
+      const checks0007 = await checksOf();
+      assert.deepEqual(checks0007, ["style_dna_generation_provider=CHECK ((provider = ANY (ARRAY['byteplus'::text, 'bfl'::text, 'openai'::text, 'fal'::text, 'replicate'::text])))"]);
+      const grants7 = (await db.query(`SELECT privilege_type, column_name FROM information_schema.column_privileges
+        WHERE table_schema='dream_gemini_credentials' AND table_name='style_dna_generation_credentials' AND grantee='dream_gemini_app' ORDER BY 2,1`)).rows;
+      assert.equal(grants7.length, grants.length);
+      const getEmpty7 = Object.keys((await call(genPath)).body.providers as object);
+      const falNoColon = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey.replace(":", "") } });
+      const falTwoColons = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: `${falKey}:x` } });
+      const replicateColon = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: falKey } });
+      const falSaved = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey } });
+      const replicateSaved = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: replicateKey } });
+      const relayGet = (await call(genPath)).body.providers as Record<string, { configured: boolean; version: number }>;
+      const otherGet = Object.keys((await call(genPath, { actor: 1 })).body.providers as object);
+      assert.deepEqual([code(before0007), getBefore7, getEmpty7, code(falNoColon), code(falTwoColons), code(replicateColon),
+        falSaved.status, replicateSaved.status, Object.keys(relayGet), relayGet.fal.version, relayGet.replicate.version, otherGet,
+        (await readCalls()).length - callsBefore7, await byteplusVersion()],
+        ["503:storage_unavailable", ["byteplus", "bfl", "openai"], ["byteplus", "bfl", "openai"], "422:invalid_key", "422:invalid_key", "422:invalid_key",
+          200, 200, ["byteplus", "bfl", "openai", "fal", "replicate"], 1, 1, ["byteplus", "bfl", "openai"], 0, byteplusBefore]);
+      const sealed7 = (await db.query(`SELECT ciphertext FROM dream_gemini_credentials.style_dna_generation_credentials
+        WHERE provider IN ('fal','replicate')`)).rows as { ciphertext: Buffer }[];
+      assert.equal(sealed7.some(row => row.ciphertext.includes(Buffer.from(falKey)) || row.ciphertext.includes(Buffer.from(replicateKey))), false);
+      // 되돌리기: 중계 키가 있으면 멈추고(바뀜 없음), 지운 뒤에는 0006 목록으로 돌아가며 fal 등록은 다시 503이다.
+      await assert.rejects(db.query(rollback7), /STYLE_DNA_GENERATION_ROLLBACK_RELAY_KEYS/);
+      await db.query("ROLLBACK").catch(() => undefined);
+      assert.deepEqual([await checksOf(), (await relayRows()).length], [checks0007, 2]);
+      await db.query("ALTER TABLE dream_gemini_credentials.style_dna_generation_credentials NO FORCE ROW LEVEL SECURITY");
+      await db.query("DELETE FROM dream_gemini_credentials.style_dna_generation_credentials WHERE provider IN ('fal','replicate')");
+      await db.query("ALTER TABLE dream_gemini_credentials.style_dna_generation_credentials FORCE ROW LEVEL SECURITY");
+      await db.query(rollback7);
+      const afterRollback7 = await checksOf();
+      const rolledPut7 = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: replicateKey } });
+      assert.deepEqual([afterRollback7, code(rolledPut7), Object.keys((await call(genPath)).body.providers as object)],
+        [checks0006Only, "503:storage_unavailable", ["byteplus", "bfl", "openai"]]);
+      await db.query(install7);
+      assert.deepEqual(await checksOf(), checks0007);
+      out("fal-replicate", { stage: "0007 keys", install0007: sha(install7.replaceAll("\r\n", "\n")), rollback0007: sha(rollback7.replaceAll("\r\n", "\n")),
+        before0007: code(before0007), checksAfter0007: checks0007, appColumnPrivileges: grants7.length,
+        register: { falNoColon: code(falNoColon), falTwoColons: code(falTwoColons), replicateWithColon: code(replicateColon), fal: "200 version 1",
+          replicate: "200 version 1", providerCalls: 0, keysInCiphertext: false, otherAccount: otherGet, unconfiguredGetKeys: getEmpty7 },
+        rollback: { blocked: "STYLE_DNA_GENERATION_ROLLBACK_RELAY_KEYS", notInstalled: "STYLE_DNA_GENERATION_ROLLBACK_0007_NOT_INSTALLED",
+          afterKeysRemoved: afterRollback7, putAfterRollback: code(rolledPut7) } });
+
       // 14) P2-02 A1 공급자 원본 보존(style-dna/0006_provider_originals). 표가 없을 때 저장된 FLUX 시험(위 단계)은 providerImage가 없다.
       type Kept = { id: string; providerImage?: { mime: string; sha256: string; width: number; height: number; byteLength: number } };
       const legacyTests = ((await call(`/api/admin/style-dna/${bflRecord}`)).body.record as { tests: Kept[] }).tests;

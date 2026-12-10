@@ -35,7 +35,7 @@ describe("GPT Image 2.6 계약", () => {
       providerLabel: "OpenAI", modelId: "gpt-image-2.6-sunburst", size: "1024x1024", aspectRatio: "1:1" } });
     expect(styleDnaGenerationRequestModel.options).toEqual(["seedream-5.5", "flux-2-pro", "gpt-image-2.6"]);
     expect(styleDnaRequestModel.options).toEqual(["seedream-5.5", "flux-2-pro"]);
-    expect(styleDnaGenerationProvider.options).toEqual(["byteplus", "bfl", "openai"]);
+    expect(styleDnaGenerationProvider.options).toEqual(["byteplus", "bfl", "openai", "fal", "replicate"]);
     expect(styleDnaResultModelLabel("gpt-image-2.6")).toBe("GPT Image 2.6");
     expect(gptImageEstimate()).toEqual({ kind: "usage_based", priceTable: "openai-gpt-image-2.6-sunburst-2026-11-27", currency: "USD", unit: "micros" });
   });

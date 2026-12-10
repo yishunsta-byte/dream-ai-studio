@@ -98,7 +98,7 @@ describe("생성 키 공통 판정(화면·서버)", () => {
 
   it("화면은 서버와 같은 등록 경로·공급자·한도를 쓰고, 붙여 넣는 원문 검사는 키 글자 밖을 막는다", () => {
     expect(clientPath).toBe(styleDnaGenerationCredentialPath);
-    expect([...styleDnaGenerationProviders]).toEqual(["byteplus", "bfl", "openai"]);
+    expect([...styleDnaGenerationProviders]).toEqual(["byteplus", "bfl", "openai", "fal", "replicate"]);
     expect(styleDnaGenerationKeyLimits).toEqual({ min: 16, max: 256 });
     for (const [, key] of sharedAccepted) expect(styleDnaGenerationKeyCharacters(key)).toBe(true);
     for (const text of [`${uuidKey}\n`, `${uuidKey} `, "a,b", `${uuidKey}\u00e9`, "part-1\r\npart-2"]) expect(styleDnaGenerationKeyCharacters(text)).toBe(false);
