@@ -176,11 +176,74 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     }
   }
 
+  // BACKEND-STYLE-DNA-LIST-QUEUE-1210: Style DNA 목록은 같은 계정의 Gemini·분석 엔진·생성 키 목록을 동시에 찾는다.
+  // 풀이 2개라 거래 셋이면 하나가 줄을 섰다. 연결을 기다리는 동안 들어온 같은 계정의 목록 읽기는 그 거래에 합류해
+  // 거래 하나(연결·역할 검사 한 번)에서 표마다 SELECT 하나씩 읽는다. 합류는 본 질의 시작 전까지만 받으므로 늘 그 뒤 값을 본다.
+  // 묶은 거래가 실패하면 합류한 읽기를 따로 다시 읽어, 하나의 실패가 다른 읽기로 번지지 않게 한다(기존 동작 유지).
+  const settingsReads = {
+    gemini: { sql: `SELECT ${metadataColumns} FROM ${table} WHERE owner_id=$1`,
+      parse: (rows: unknown[]) => rows.map(row => metadata(rowShape.parse(row), ring)) },
+    engines: { sql: `SELECT ${engineColumns} FROM ${engineTable} WHERE owner_id=$1`,
+      parse: (rows: unknown[]) => Object.fromEntries(rows.map(raw => {
+        const row = engineRow.parse(raw);
+        return [row.provider, engineMetadata(row, ring)];
+      })) as Partial<Record<StyleDnaEngine, RegisteredEngine>> },
+    generators: { sql: `SELECT ${generationColumns} FROM ${generationTable} WHERE owner_id=$1`,
+      parse: (rows: unknown[]) => Object.fromEntries(rows.map(raw => {
+        const row = generationRow.parse(raw);
+        return [row.provider, keyVersionMetadata(row, ring)];
+      })) as Partial<Record<StyleDnaGenerationProvider, RegisteredGeneration>> },
+  };
+  type SettingsKind = keyof typeof settingsReads;
+  type SettingsValue<K extends SettingsKind> = ReturnType<(typeof settingsReads)[K]["parse"]>;
+  type Waiter = { resolve(value: unknown): void; reject(error: unknown): void };
+  const joinable = new Map<string, Map<SettingsKind, Waiter[]>>();
+
+  const readOne = <K extends SettingsKind>(owner: string, kind: K) => transaction(owner, true, async client => {
+    const { rows } = await client.query(settingsReads[kind].sql, [owner]);
+    return settingsReads[kind].parse(rows) as SettingsValue<K>;
+  });
+
+  async function runSettingsBatch(owner: string, wants: Map<SettingsKind, Waiter[]>) {
+    const settle = (kind: SettingsKind, value: Promise<unknown>) =>
+      value.then(result => wants.get(kind)!.forEach(item => item.resolve(result)), error => wants.get(kind)!.forEach(item => item.reject(error)));
+    let rows: Map<SettingsKind, unknown[]>;
+    try {
+      rows = await transaction(owner, true, async client => {
+        if (joinable.get(owner) === wants) joinable.delete(owner);
+        const read = new Map<SettingsKind, unknown[]>();
+        for (const kind of wants.keys()) read.set(kind, (await client.query(settingsReads[kind].sql, [owner])).rows);
+        return read;
+      });
+    } catch (error) {
+      if (joinable.get(owner) === wants) joinable.delete(owner);
+      if (wants.size === 1) { for (const kind of wants.keys()) await settle(kind, Promise.reject(error)); return; }
+      await Promise.all([...wants.keys()].map(kind => settle(kind, readOne(owner, kind))));
+      return;
+    }
+    // 행 검사는 표마다 따로 한다: 한 표의 이상 행은 그 읽기만 저장소 오류로 끝낸다(기존과 같은 오류).
+    for (const [kind, found] of rows) {
+      let parsed: Promise<unknown>;
+      try { parsed = Promise.resolve(settingsReads[kind].parse(found)); }
+      catch { parsed = Promise.reject(unavailable()); }
+      await settle(kind, parsed);
+    }
+  }
+
+  function readSettings<K extends SettingsKind>(owner: string, kind: K): Promise<SettingsValue<K>> {
+    return new Promise<SettingsValue<K>>((resolve, reject) => {
+      let wants = joinable.get(owner);
+      const fresh = !wants;
+      if (!wants) { wants = new Map(); joinable.set(owner, wants); }
+      const list = wants.get(kind) ?? [];
+      list.push({ resolve: resolve as (value: unknown) => void, reject });
+      wants.set(kind, list);
+      if (fresh) void runSettingsBatch(owner, wants);
+    });
+  }
+
   const gemini: GeminiCredentialStore = {
-    metadata: owner => transaction(owner, true, async client => {
-      const { rows } = await client.query(`SELECT ${metadataColumns} FROM ${table} WHERE owner_id=$1`, [owner]);
-      return rows.map(row => metadata(rowShape.parse(row), ring));
-    }),
+    metadata: owner => readSettings(owner, "gemini"),
     open: (owner, group) => transaction(owner, true, async client => {
       const { rows } = await client.query(`SELECT ${metadataColumns},nonce,ciphertext,tag FROM ${table}
         WHERE owner_id=$1 AND provider_group=$2`, [owner, group]);
@@ -237,13 +300,7 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     }),
   };
   const engines: StyleDnaEngineCredentialStore = {
-    metadata: owner => transaction(owner, true, async client => {
-      const { rows } = await client.query(`SELECT ${engineColumns} FROM ${engineTable} WHERE owner_id=$1`, [owner]);
-      return Object.fromEntries(rows.map(raw => {
-        const row = engineRow.parse(raw);
-        return [row.provider, engineMetadata(row, ring)];
-      }));
-    }),
+    metadata: owner => readSettings(owner, "engines"),
     open: (owner, provider) => transaction(owner, true, async client => {
       const { rows: [raw] } = await client.query(`SELECT ${engineColumns},nonce,ciphertext,tag FROM ${engineTable}
         WHERE owner_id=$1 AND provider=$2`, [owner, provider]);
@@ -277,13 +334,7 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
     }),
   };
   const generators: StyleDnaGenerationCredentialStore = {
-    metadata: owner => transaction(owner, true, async client => {
-      const { rows } = await client.query(`SELECT ${generationColumns} FROM ${generationTable} WHERE owner_id=$1`, [owner]);
-      return Object.fromEntries(rows.map(raw => {
-        const row = generationRow.parse(raw);
-        return [row.provider, keyVersionMetadata(row, ring)];
-      }));
-    }),
+    metadata: owner => readSettings(owner, "generators"),
     open: (owner, provider) => transaction(owner, true, async client => {
       const { rows: [raw] } = await client.query(`SELECT ${generationColumns},nonce,ciphertext,tag FROM ${generationTable}
         WHERE owner_id=$1 AND provider=$2`, [owner, provider]);
