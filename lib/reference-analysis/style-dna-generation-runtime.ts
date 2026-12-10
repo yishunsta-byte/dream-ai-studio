@@ -1,5 +1,6 @@
 import "server-only";
 import { openRuntimeStyleDnaGenerationCredentialStore, type StyleDnaGenerationCredentialStore } from "./analysis-credential-store";
+import { createFalAdapter, type FalGenerator } from "./style-dna-fal-provider";
 import { createFluxAdapter, type FluxGenerator } from "./style-dna-flux-provider";
 import { createGptImageAdapter, type GptImageGenerator } from "./style-dna-gpt-image-provider";
 import type { StyleDnaGenerationProvider } from "./style-dna-generation-credential-contract";
@@ -54,7 +55,7 @@ export function runtimeGenerationCredentials(store: Dependencies["store"], provi
 }
 export const seedreamRuntimeCredentials = (store: Dependencies["store"]) => runtimeGenerationCredentials(store, "byteplus");
 
-export function runtimeImageGenerators(overrides: Partial<Dependencies> = {}): { seedream: SeedreamGenerator; flux: FluxGenerator; gptImage: GptImageGenerator } {
+export function runtimeImageGenerators(overrides: Partial<Dependencies> = {}): { seedream: SeedreamGenerator; flux: FluxGenerator; gptImage: GptImageGenerator; fal: FalGenerator } {
   const deps = { ...defaults, ...overrides };
   const metadata = sharedMetadata(deps.store);
   return {
@@ -62,5 +63,7 @@ export function runtimeImageGenerators(overrides: Partial<Dependencies> = {}): {
     flux: { adapter: createFluxAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "bfl", metadata) },
     // GPT Image 2.6: 생성 키 표의 openai 행만 쓴다(분석 엔진 openai 키는 읽지 않는다).
     gptImage: { adapter: createGptImageAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "openai", metadata) },
+    // fal 중계: fal 키 하나로 Seedream 5.5·FLUX.2 pro 두 줄(BACKEND-FAL-REPLICATE-1210).
+    fal: { adapter: createFalAdapter(deps.send), credentials: runtimeGenerationCredentials(deps.store, "fal", metadata) },
   };
 }

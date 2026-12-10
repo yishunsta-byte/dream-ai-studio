@@ -87,8 +87,13 @@ export const styleDnaTestWithReference = styleDnaTest.extend({
 });
 // 생성 공급자 시험(Seedream 5.5): 1024×1024 고정이라 화면비는 1:1만, 누르기 전에 본 예상 금액(정수 USD micros)을 함께 보낸다.
 // credentialVersion은 그 공급자 키의 등록 버전이다(Gemini 버전 아님). 장당 상한은 두지 않는다(주인님 결정 2026-11-25).
+// route(BACKEND-FAL-REPLICATE-1210): 없으면 직접 연결(BytePlus·BFL, 옛 화면 그대로), "fal"이면 fal.ai 중계로 같은 모델을 부른다.
+// 경로는 요청 지문에 들어가므로 같은 요청 번호를 다른 경로로 다시 보내면 409로 멈춘다(다른 공급자로 새지 않음).
+export const styleDnaGenerationRoute = z.enum(["fal"]);
+export type StyleDnaGenerationRoute = z.infer<typeof styleDnaGenerationRoute>;
 export const styleDnaGeneratedTest = styleDnaTest.extend({
   model: z.literal("seedream-5.5"), aspectRatio: z.literal("1:1").optional(), expectedCostMicros: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+  route: styleDnaGenerationRoute.optional(),
 });
 export const styleDnaGeneratedTestWithReference = styleDnaGeneratedTest.extend({
   attachImage: z.literal(false).default(false), customReferenceSha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -167,7 +172,8 @@ export type StyleDnaGenerationEstimate = {
   outputMicros: number; referenceMicros: number; totalMicros: number;
 };
 /** 생성 공급자 결과의 출처. 공급자 주소·Base64·키는 없다. billing은 공급자 정산 전이라 언제나 미확정이다. */
-type StyleDnaGenerationProviderName = (typeof styleDnaGeneratedModels)[StyleDnaGeneratedModel]["provider"];
+// 결과 출처 공급자: 직접 연결 이름(byteplus·bfl) 또는 중계 이름(fal). 같은 모델이라도 경로에 따라 다르다.
+type StyleDnaGenerationProviderName = (typeof styleDnaGeneratedModels)[StyleDnaGeneratedModel]["provider"] | StyleDnaGenerationRoute;
 export type StyleDnaGeneration = {
   provider: StyleDnaGenerationProviderName; modelId: string; size: string;
   png: { sha256: string; width: number; height: number; byteLength: number };
@@ -175,9 +181,10 @@ export type StyleDnaGeneration = {
   estimate: StyleDnaGenerationEstimate; billing: "unconfirmed";
 };
 /** 목록 응답 settings.generationModels 한 줄: 소유자 키가 준비된 생성 모델(키 원문 없음, 등록 버전과 참조 0/1장 견적만). */
+// route가 있는 줄은 중계 경로(fal) 줄이다. 옛 화면은 provider가 계약 값과 달라 이 줄을 버린다.
 export type StyleDnaGenerationModelSetting = {
   id: StyleDnaGeneratedModel; label: string; vendor: string; provider: StyleDnaGenerationProviderName; modelId: string; size: string; aspectRatio: "1:1";
-  credentialVersion: number;
+  route?: StyleDnaGenerationRoute; credentialVersion: number;
   estimate: { priceTable: string; currency: "USD"; unit: "micros"; withoutReference: number; withReference: number };
 };
 /** usage 기반 견적: 누르기 전 금액 칸이 없다. 금액은 생성 뒤 공급자 usage로만 계산한다. */

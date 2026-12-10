@@ -351,6 +351,8 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
     const bflKeys = ["bfl_SyntheticKey0123456789abcdefXYZ", "bfl_SyntheticRotated_9876543210zyx", "bfl_SyntheticUnknown_000000000000"];
     // OpenAI 생성 키(합성). 분석 엔진 OpenAI 키(synthetic_openai_key_…)는 대역 허용 목록에 없어, 생성이 그 키를 쓰면 401로 드러난다.
     const openaiGenKeys = ["sk-synthetic_GenKey0123456789abcdef", "sk-synthetic_GenRotated_0123456789", "sk-synthetic_GenUnknown_000000000"];
+    // fal 키(합성, "<키 ID>:<비밀값>"). 둘째는 대역이 거절하는 키다.
+    const falKeys = ["0f3c2a1e-9b7d-4c55-8e21-6a0b9c8d7e6f:0123456789abcdef0123456789abcdef", "0f3c2a1e-9b7d-4c55-8e21-00000000fa1f:unknownunknownunknownunknown0000"];
     const keyring = JSON.stringify({ primary: "k1", keys: { k1: randomBytes(32).toString("base64url") } });
     const dsn = (role: string, secret: string) => `postgresql://${role}:${secret}@${dbHost}:5432/postgres`;
     const readCalls = async () => (await fs.readFile(calls, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>);
@@ -364,7 +366,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         DREAM_ANALYSIS_CREDENTIALS_DB_URL: dsn("dream_gemini_app", secrets.gemini), DREAM_ANALYSIS_CREDENTIALS_DB_CA: cert,
         DREAM_ANALYSIS_CREDENTIALS_KEYS: keyring, DREAM_STYLE_DNA_DB_URL: dsn("dream_style_dna_app", secrets.style), DREAM_STYLE_DNA_DB_CA: cert,
         P202_SYNTHETIC: JSON.stringify({ authOrigin, appOrigin: origin, dbHost, dbPort: port, authPort: (auth.address() as { port: number }).port,
-          cert: certFile, control, calls, png: join(root, "seedream.b64"), keys: [...seedreamKeys.slice(0, 2), ...bflKeys.slice(0, 2), ...openaiGenKeys.slice(0, 2)].map(keyTag) }) };
+          cert: certFile, control, calls, png: join(root, "seedream.b64"), keys: [...seedreamKeys.slice(0, 2), ...bflKeys.slice(0, 2), ...openaiGenKeys.slice(0, 2), falKeys[0]].map(keyTag) }) };
       for (const [name, value] of Object.entries(profile)) if (value === null) delete env[name]; else env[name] = value;
       const child = spawn(process.execPath, ["g-start.cjs"], { cwd: app, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
       const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
@@ -867,7 +869,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
 
       // 13-2) BACKEND-FAL-REPLICATE-1210 0007: fal·replicate 공급자 추가(키 등록만, 공급자 호출 0).
       // fal 키는 "<키 ID>:<비밀값>"(콜론 하나), Replicate 토큰은 공통 규칙. 키가 없는 계정·옛 화면에는 두 칸이 나가지 않는다.
-      const falKey = "0f3c2a1e-9b7d-4c55-8e21-6a0b9c8d7e6f:0123456789abcdef0123456789abcdef";
+      const falKey = falKeys[0];
       const replicateKey = "r8_SyntheticReplicateToken0123456789abcd";
       const relayRows = async () => (await db.query(`SELECT provider, version FROM dream_gemini_credentials.style_dna_generation_credentials
         WHERE provider IN ('fal','replicate') ORDER BY provider`)).rows;
@@ -922,6 +924,64 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
           replicate: "200 version 1", providerCalls: 0, keysInCiphertext: false, otherAccount: otherGet, unconfiguredGetKeys: getEmpty7 },
         rollback: { blocked: "STYLE_DNA_GENERATION_ROLLBACK_RELAY_KEYS", notInstalled: "STYLE_DNA_GENERATION_ROLLBACK_0007_NOT_INSTALLED",
           afterKeysRemoved: afterRollback7, putAfterRollback: code(rolledPut7) } });
+
+      // 13-3) BACKEND-FAL-REPLICATE-1210 2단계: fal 경로 생성(합성 fal 대역). 직접 연결 키·버전은 그대로, 요청 지문이 경로를 묶는다.
+      const falCalls = async () => (await readCalls()).filter(entry => entry.kind === "fal");
+      const falRecord = "0190b0b0-0000-7000-8000-0000000fa101", falTestPath = `/api/admin/style-dna/${falRecord}/test-image`;
+      await db.query("INSERT INTO dream_style_dna.records(owner_id,id,revision,document) VALUES($1,$2,2,$3::jsonb)",
+        [A, falRecord, JSON.stringify({ ...document, id: falRecord })]);
+      const falBody = (model: string, expectedCostMicros: number, requestId: string = randomUUID(), extra: Record<string, unknown> = {}) => ({ requestId,
+        authorized: true, credentialVersion: 1, revision: 2, model, subject: "a red bicycle", route: "fal", expectedCostMicros, ...extra });
+      const falNoKey = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 30_000) });
+      const falPut = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey } });
+      assert.equal(falPut.status, 200, falPut.text);
+      type FalRow = { id: string; provider: string; route?: string; modelId: string; credentialVersion: number; estimate: Record<string, unknown> };
+      const falRowsListed = (generation(await call(listPath)) as unknown as FalRow[]).filter(item => item.route === "fal");
+      assert.deepEqual(falRowsListed.map(item => [item.id, item.provider, item.modelId, item.credentialVersion, item.estimate.withoutReference, item.estimate.withReference]),
+        [["seedream-5.5", "fal", "bytedance/seedream/v5.5", 1, 30_000, 42_000], ["flux-2-pro", "fal", "fal-ai/flux-2-pro", 1, 30_000, 45_000]]);
+      const falChanged = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 20_000) });
+      const seedId = randomUUID();
+      const seedFal = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 30_000, seedId) });
+      assert.equal(seedFal.status, 201, seedFal.text);
+      const seedGen = (seedFal.body.test as { generation: Record<string, unknown> }).generation;
+      const seedReplay = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 30_000, seedId) });
+      const callsAfterSeed = (await falCalls()).length;
+      // 같은 요청 번호로 경로를 빼면(직접 연결) 지문이 달라 멈추고, 어느 공급자도 다시 부르지 않는다.
+      const directBeforeSwitch = (await readCalls()).filter(entry => entry.kind === "byteplus").length;
+      const switched = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 20_000, seedId, { route: undefined }) });
+      const directAfterSwitch = (await readCalls()).filter(entry => entry.kind === "byteplus").length;
+      const falFluxId = randomUUID();
+      const fluxFal = await call(falTestPath, { method: "POST", body: falBody("flux-2-pro", 30_000, falFluxId) });
+      assert.equal(fluxFal.status, 201, fluxFal.text);
+      const fluxGen = (fluxFal.body.test as { generation: Record<string, unknown> }).generation;
+      const sentFal = await falCalls();
+      const steps = sentFal.map(entry => [entry.step, String(entry.path ?? "").replace(/[0-9a-f-]{36}/, "<id>"), entry.key ?? entry.auth]);
+      assert.deepEqual([code(falNoKey), code(falChanged), seedReplay.status, (assert.deepEqual(seedReplay.body, seedFal.body), true),
+        switched.status, callsAfterSeed, (await falCalls()).length - 4],
+        ["503:not_configured", "409:estimate_changed", 200, true, 409, 4, 4]);
+      assert.deepEqual(steps, [
+        ["submit", "/bytedance/seedream/v5.5/text-to-image", keyTag(falKey)], ["status", "/bytedance/seedream/requests/<id>/status", keyTag(falKey)],
+        ["result", "/bytedance/seedream/requests/<id>", keyTag(falKey)], ["download", "", false],
+        ["submit", "/fal-ai/flux-2-pro", keyTag(falKey)], ["status", "/fal-ai/flux-2-pro/requests/<id>/status", keyTag(falKey)],
+        ["result", "/fal-ai/flux-2-pro/requests/<id>", keyTag(falKey)], ["download", "", false]]);
+      assert.deepEqual([seedGen.provider, seedGen.modelId, (seedGen.estimate as { priceTable: string }).priceTable, fluxGen.provider, fluxGen.modelId,
+        (fluxGen.estimate as { priceTable: string }).priceTable, sentFal[0].size, sentFal[0].format],
+        ["fal", "bytedance/seedream/v5.5", "fal-seedream-v5.5-2026-12-10", "fal", "fal-ai/flux-2-pro", "fal-flux-2-pro-2026-12-10",
+          { width: 1024, height: 1024 }, "png"]);
+      const falLedger = (await db.query("SELECT id::text, generation_model FROM dream_style_dna.requests WHERE id = ANY($1::uuid[]) ORDER BY generation_model",
+        [[seedId, falFluxId]])).rows;
+      assert.deepEqual(falLedger.map(row => row.generation_model), ["flux-2-pro", "seedream-5.5"]);
+      // 대역이 모르는 fal 키: 회전 뒤 502 provider_rejected, 키 원문은 응답에 없다.
+      await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 1, apiKey: falKeys[1] } });
+      const falRejected = await call(falTestPath, { method: "POST", body: falBody("flux-2-pro", 30_000, randomUUID(), { credentialVersion: 2 }) });
+      assert.equal(code(falRejected), "502:provider_rejected", falRejected.text);
+      for (const secret of falKeys) assert(!seedFal.text.includes(secret) && !fluxFal.text.includes(secret) && !falRejected.text.includes(secret));
+      assert.deepEqual([await byteplusVersion(), directAfterSwitch], [byteplusBefore, directBeforeSwitch]);
+      // 다음 단계(0007 되돌리기 없음)를 위해 fal 키 행은 남겨 둔다.
+      out("fal-generation", { stage: "http+seed", noKey: code(falNoKey), listed: falRowsListed.map(item => `${item.id}@${item.route}`),
+        estimateChanged: code(falChanged), seedream: { created: seedFal.status, replay: seedReplay.status, provider: seedGen.provider, modelId: seedGen.modelId },
+        flux: { created: fluxFal.status, provider: fluxGen.provider, modelId: fluxGen.modelId }, sameRequestOtherRoute: switched.status,
+        steps: steps.map(item => item.slice(0, 2).join(" ")), downloadCarriedKey: false, unknownKey: code(falRejected), ledger: falLedger.map(row => row.generation_model) });
 
       // 14) P2-02 A1 공급자 원본 보존(style-dna/0006_provider_originals). 표가 없을 때 저장된 FLUX 시험(위 단계)은 providerImage가 없다.
       type Kept = { id: string; providerImage?: { mime: string; sha256: string; width: number; height: number; byteLength: number } };
@@ -1109,7 +1169,7 @@ net.Socket.prototype.connect=function(...args){
 };
 const original=globalThis.fetch;
 const log=entry=>fs.appendFileSync(setup.calls,JSON.stringify(entry)+"\\n");
-const keyOf=request=>{const v=(request.headers.get("authorization")||"").replace(/^Bearer /,"")||request.headers.get("x-goog-api-key")||request.headers.get("x-key")||"";return crypto.createHash("sha256").update(v).digest("hex").slice(0,16);};
+const keyOf=request=>{const v=(request.headers.get("authorization")||"").replace(/^(?:Bearer|Key) /,"")||request.headers.get("x-goog-api-key")||request.headers.get("x-key")||"";return crypto.createHash("sha256").update(v).digest("hex").slice(0,16);};
 globalThis.fetch=async(input,init)=>{
   const request=new Request(input,init),url=new URL(request.url);
   if(url.origin===setup.appOrigin)return original(input,init);
@@ -1135,6 +1195,24 @@ globalThis.fetch=async(input,init)=>{
   }
   if(url.origin==="https://delivery.eu1.bfl.ai"&&request.method==="GET"){
     log({kind:"bfl",step:"download",key:keyOf(request)});
+    return new Response(Buffer.from(fs.readFileSync(setup.png,"utf8"),"base64"),{headers:{"content-type":"image/png"}});
+  }
+  if(url.origin==="https://queue.fal.run"&&request.method==="POST"){
+    const body=JSON.parse(await request.text());
+    log({kind:"fal",step:"submit",key:keyOf(request),path:url.pathname,size:body.image_size,format:body.output_format,images:Array.isArray(body.image_urls)?body.image_urls.length:0,dataUri:Array.isArray(body.image_urls)&&String(body.image_urls[0]).startsWith("data:image/webp;base64,")});
+    if(!setup.keys.includes(keyOf(request)))return Response.json({detail:"Unauthorized"},{status:401});
+    const id=crypto.randomUUID();
+    return Response.json({request_id:id,status_url:"https://queue.fal.run/ignored",response_url:"https://queue.fal.run/ignored",queue_position:0});
+  }
+  if(url.origin==="https://queue.fal.run"&&request.method==="GET"&&/\\/requests\\/[0-9a-f-]+\\/status$/.test(url.pathname)){
+    log({kind:"fal",step:"status",key:keyOf(request),path:url.pathname});return Response.json({status:"COMPLETED"});
+  }
+  if(url.origin==="https://queue.fal.run"&&request.method==="GET"&&/\\/requests\\/[0-9a-f-]+$/.test(url.pathname)){
+    log({kind:"fal",step:"result",key:keyOf(request),path:url.pathname});
+    return Response.json({images:[{url:"https://v3.fal.media/files/synthetic/"+url.pathname.split("/").pop()+".png",content_type:"image/png",width:1024,height:1024}]});
+  }
+  if(url.origin==="https://v3.fal.media"&&request.method==="GET"){
+    log({kind:"fal",step:"download",auth:request.headers.has("authorization")});
     return new Response(Buffer.from(fs.readFileSync(setup.png,"utf8"),"base64"),{headers:{"content-type":"image/png"}});
   }
   if(url.origin==="https://api.openai.com"&&(url.pathname==="/v1/images/generations"||url.pathname==="/v1/images/edits")&&request.method==="POST"){

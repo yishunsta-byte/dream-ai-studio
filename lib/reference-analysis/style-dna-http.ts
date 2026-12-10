@@ -20,6 +20,7 @@ import { createStyleDnaAdminAccess, styleDnaAdminDefaults, styleDnaJson } from "
 import { SeedreamGenerationError, seedreamEstimate, seedreamFailureStatus, seedreamModelId, seedreamOutput, seedreamTestModel,
   type SeedreamCredential, type SeedreamCredentials, type SeedreamEstimate, type SeedreamGenerator } from "./style-dna-seedream-provider";
 import { FluxGenerationError, fluxEstimate, fluxOutput, fluxReferenceDimensions, fluxTestModel, type FluxGenerator } from "./style-dna-flux-provider";
+import { falEstimate, falOutput, falRoutes, type FalGenerator, type FalModel } from "./style-dna-fal-provider";
 import { gptImageEstimate, gptImageModelId, gptImageOutput, gptImageTestModel, type GptImageGenerator } from "./style-dna-gpt-image-provider";
 import { runtimeImageGenerators } from "./style-dna-generation-runtime";
 
@@ -115,16 +116,19 @@ async function readAnalysisInput(request: Request) {
 }
 
 // Seedream 5.5 시험 입력(계약 styleDnaGeneratedTest). 생성기가 있을 때만 받는다(기본 앱은 생성 키 저장소에 지연 연결).
-type ImageGenerators = { seedream?: SeedreamGenerator; flux?: FluxGenerator; gptImage?: GptImageGenerator };
+type ImageGenerators = { seedream?: SeedreamGenerator; flux?: FluxGenerator; gptImage?: GptImageGenerator; fal?: FalGenerator };
 type TestInput = { options: StyleDnaTestOptions | StyleDnaGeneratedTestOptions | StyleDnaFluxTestOptions | StyleDnaGptImageTestOptions;
   upload?: { bytes: Buffer; mime: string; sha256: string } };
 
 async function readTestInput(request: Request, generators?: ImageGenerators): Promise<TestInput | Response> {
   const paid = (raw: unknown, reference: boolean) => {
-    const seedream = generators?.seedream && (reference ? styleDnaGeneratedTestWithReference : styleDnaGeneratedTest).safeParse(raw);
-    if (seedream?.success) return seedream;
-    const flux = generators?.flux && (reference ? styleDnaFluxTestWithReference : styleDnaFluxTest).safeParse(raw);
-    if (flux?.success) return flux;
+    // 직접 연결 요청은 그 공급자 생성기가, 중계(route) 요청은 그 중계 생성기가 있어야 받는다.
+    const served = (parsed: { success: boolean; data?: { route?: string } }, direct: unknown) =>
+      parsed.success && (parsed.data?.route === "fal" ? Boolean(generators?.fal) : Boolean(direct));
+    const seedream = (reference ? styleDnaGeneratedTestWithReference : styleDnaGeneratedTest).safeParse(raw);
+    if (served(seedream, generators?.seedream)) return seedream;
+    const flux = (reference ? styleDnaFluxTestWithReference : styleDnaFluxTest).safeParse(raw);
+    if (served(flux, generators?.flux)) return flux;
     return generators?.gptImage && (reference ? styleDnaGptImageTestWithReference : styleDnaGptImageTest).safeParse(raw);
   };
   if (!isImageForm(request)) {
@@ -173,6 +177,19 @@ async function usageGenerationListing(owner: string, credentials: SeedreamCreden
   const info = styleDnaUsageGeneratedModels[gptImageTestModel];
   return [{ id: gptImageTestModel, label: info.label, vendor: info.vendor, provider: info.provider, modelId: info.modelId, size: info.size,
     aspectRatio: info.aspectRatio, credentialVersion: saved.version, estimate: gptImageEstimate() }];
+}
+
+// fal 중계 줄(BACKEND-FAL-REPLICATE-1210): fal 키 하나로 두 모델 줄을 싣는다. 같은 id라도 provider "fal"·route "fal"로 구분한다.
+async function falListing(owner: string, fal: FalGenerator): Promise<StyleDnaGenerationModelSetting[]> {
+  const saved = await (fal.credentials.metadata ? fal.credentials.metadata(owner) : fal.credentials.open(owner)).catch(() => undefined);
+  if (!saved || !Number.isInteger(saved.version) || saved.version < 1) return [];
+  return (Object.keys(falRoutes) as FalModel[]).map(model => {
+    const info = styleDnaGeneratedModels[model];
+    const none = falEstimate(model), one = falEstimate(model, falOutput);
+    return { id: model, label: info.label, vendor: info.vendor, provider: "fal" as const, route: "fal" as const, modelId: falRoutes[model].modelId,
+      size: falOutput.size, aspectRatio: "1:1" as const, credentialVersion: saved.version,
+      estimate: { priceTable: none.priceTable, currency: "USD" as const, unit: "micros" as const, withoutReference: none.totalMicros, withReference: one.totalMicros } };
+  });
 }
 
 async function runGeneration(work: () => Promise<Change>): Promise<Change> {
@@ -318,10 +335,12 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
     const seedream = deps.imageGenerators?.seedream;
     const flux = deps.imageGenerators?.flux;
     const gptImage = deps.imageGenerators?.gptImage;
-    return seedream || flux || gptImage ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
+    const fal = deps.imageGenerators?.fal;
+    return seedream || flux || gptImage || fal ? (await Promise.all<(StyleDnaGenerationModelSetting | StyleDnaUsageGenerationModelSetting)[] | undefined>([
       seedream && generationListing(owner, seedream.credentials, seedreamTestModel, seedreamEstimate(0), seedreamEstimate(1)),
       flux && generationListing(owner, flux.credentials, fluxTestModel, fluxEstimate(), fluxEstimate(fluxOutput)),
       gptImage && usageGenerationListing(owner, gptImage.credentials),
+      fal && falListing(owner, fal),
     ])).flatMap(items => items ?? []) : undefined;
   }
 
@@ -531,6 +550,31 @@ export function createStyleDnaHttp(overrides: Partial<typeof defaults> & { image
           generation: { provider: "byteplus", modelId: seedreamModelId, size: seedreamOutput.size, png: result.png,
             usage: result.usage, estimate, billing: "unconfirmed" } };
         return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
+      }
+
+      // fal 중계(Seedream 5.5·FLUX.2 pro): 직접 연결 분기보다 먼저 본다. 요청 지문 태그가 달라 같은 요청 번호가 경로를 바꿔 새지 않는다.
+      if (paid?.route === "fal") {
+        const fal = deps.imageGenerators?.fal;
+        if (!fal) return problem("invalid_input", 400);
+        const model: FalModel = paid.model;
+        const prepared = await prepare();
+        if (prepared.kind === "failure") return paidPreparationFailure(prepared);
+        const dimensions = prepared.image ? await fluxReferenceDimensions(prepared.image).catch(() => undefined) : undefined;
+        if (prepared.image && !dimensions) return problem("invalid_reference", 400);
+        const estimate = falEstimate(model, dimensions);
+        if (estimate.totalMicros !== paid.expectedCostMicros) return styleDnaJson({ code: "estimate_changed", estimate }, 409);
+        return executeGenerator(owner, store, requestId, credentialVersion,
+          [`test-${model}-fal-v1`, id, intent, prepared.prompt, prepared.basis, estimate], fal.credentials, async credential => {
+            if (prepared.record.tests.length >= styleDnaLibraryLimit) return failure("limit_reached", 409);
+            const result = await fal.adapter.generate({ model, apiKey: credential.apiKey, prompt: prepared.prompt, reference: prepared.image,
+              outerSignal: request.signal });
+            const testId = v7();
+            const test: StyleDnaTestResult = { id: testId, revision: prepared.prior.revision, model, createdAt: stamp(),
+              original: prepared.record.original, image: imageDto(result.image, id, testId), basis: prepared.basis,
+              generation: { provider: "fal", modelId: falRoutes[model].modelId, size: falOutput.size, png: result.png, usage: result.usage,
+                estimate, billing: "unconfirmed" } };
+            return { kind: "test", recordId: id, image: result.image.bytes, test, ...(result.source && { source: result.source }) };
+          }, id, model, true);
       }
 
       // GPT Image 2.6(usage 기반): 누르기 전 금액이 없어 금액 재확인(409 estimate_changed) 단계가 없다.
