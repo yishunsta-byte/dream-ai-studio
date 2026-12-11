@@ -14,6 +14,7 @@ import {
   analyzeRequest, analyzeStyleDna, compareStyleDna, engineBasisText, engineLabel, fileSha256, fillSubject, needsSubject, newRequestId, paletteProximity, readEngineCredentials,
   deleteStyleDna, generationText, readGeneration, readStyleDnaGeneration, readStyleDnaLibrary, readStyleDnaRecord, referenceImage, refineRequest, refineStyleDna, styleDnaGenerationChoices,
   styleDnaListEngines, styleDnaTargetChoices, testRequest, testStyleDna, testUploadRequest, usdText, usageBased, generationCostText, generationModelLabel,
+  generationChoiceKey, generationChoiceLabel, styleDnaRelayRoutes,
   type AnalyzeSource, type EngineChoice, type EngineState, type LibraryOutcome, type OpOutcome, type StyleDnaCode,
 } from "./style-dna-client";
 import { needsStyleDnaAnalysisCopy, prepareStyleDnaAnalysisCopy, styleDnaImageFileIssue,
@@ -618,16 +619,19 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
   const generationChoices = useMemo(() => styleDnaGenerationChoices(settings), [settings]);
   const geminiModels = settings?.testModels ?? modelIds.map(model => ({ id: model, ...styleDnaImageModels[model] }));
   const testModels: { id: string; label: string; size: string }[] = [...geminiModels,
-    ...generationChoices.map(item => ({ id: item.id, label: `${generationModelLabel(item.id, item.label)}(${item.vendor})`, size: item.size.replace("x", "×") }))];
-  const activeModel = (testModels.some(item => item.id === testModel) ? testModel : testModels[0]?.id ?? "gemini-nano-banana-2.1") as Model;
-  const generation = generationChoices.find(item => item.id === activeModel) ?? null;
+    // 중계 경로(fal·Replicate) 줄은 같은 모델 id라도 "모델@경로" 값으로 따로 고른다(공급자·금액·키가 다르다).
+    ...generationChoices.map(item => ({ id: generationChoiceKey(item), label: generationChoiceLabel(item), size: item.size.replace("x", "×") }))];
+  const activeKey: string = testModels.some(item => item.id === testModel) ? testModel : testModels[0]?.id ?? "gemini-nano-banana-2.1";
+  const generation = generationChoices.find(item => generationChoiceKey(item) === activeKey) ?? null;
+  const activeModel = (generation ? generation.id : activeKey) as Model;
+  const relay = generation && "route" in generation && generation.route ? styleDnaRelayRoutes[generation.route].label : null;
   const referenceCount: 0 | 1 = attach ? 1 : 0;
   // usage 기반(GPT Image 2.6, 주인님 결정 msg_eecb6bc80f10): 누르기 전 금액이 없어도 생성을 허용하고 billing: "usage_based"를 보낸다.
   const usage = usageBased(generation);
   const expectedMicros = !generation || usageBased(generation) ? undefined
-    : estimateOverride && estimateOverride.model === generation.id && estimateOverride.referenceCount === referenceCount ? estimateOverride.totalMicros
+    : estimateOverride && estimateOverride.model === activeKey && estimateOverride.referenceCount === referenceCount ? estimateOverride.totalMicros
     : referenceCount ? generation.estimate.withReference : generation.estimate.withoutReference;
-  const generationName = generation ? generationModelLabel(generation.id, generation.label) : "";
+  const generationName = generation ? `${generationModelLabel(generation.id, generation.label)}${relay ? `(${relay} 경유)` : ""}` : "";
   const chosen = record?.revisions.find(item => item.revision === testRevision);
   const subjectNeeded = needsSubject(chosen?.prompts.en) || needsSubject(chosen?.prompts.ko);
   const autoRatio = record ? nearestAspectRatio(record.original.width, record.original.height) : null;
@@ -650,9 +654,10 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
     if (active.current || !record || !chosen || !canStartTest) return;
     // 생성 공급자: 크기 고정이라 화면비를 보내지 않고(서버가 1:1로 기록), 화면에 보여 준 예상 금액과 그 공급자 키 버전을 보낸다.
     const input = { revision: chosen.revision, model: activeModel, subject, attachImage: attach, ...(!generation && ratio && { aspectRatio: ratio }),
-      ...(editing && { customPrompt }), ...(generation && (usage ? { billing: "usage_based" as const } : { expectedCostMicros: expectedMicros })) };
+      ...(editing && { customPrompt }), ...(generation && (usage ? { billing: "usage_based" as const } : { expectedCostMicros: expectedMicros })),
+      ...(generation && "route" in generation && generation.route && { route: generation.route }) };
     const op = { requestId: newRequestId(), credentialVersion: generation ? generation.credentialVersion : version };
-    const sent = generation ? { model: generation.id, name: generation.label, referenceCount, micros: expectedMicros ?? 0 } : null;
+    const sent = generation ? { model: generation.id, key: activeKey, name: generationName, referenceCount, micros: expectedMicros ?? 0 } : null;
     const upload = attach && reference ? reference.file : null;
     const body = upload ? fileSha256(upload).then(sha => testUploadRequest(input, op, upload, sha), () => null)
       : testRequest(input, op);
@@ -671,7 +676,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
       error: outcome => {
         if (outcome.code === "estimate_changed") {
           if (!outcome.estimate) { reloadLibrary(); return "예상 금액이 바뀌었어요. 요청은 보내지 않았어요. 설정을 다시 읽은 뒤 금액을 확인하고 다시 눌러 주세요."; }
-          setEstimateOverride({ model: sent.model, referenceCount: sent.referenceCount, totalMicros: outcome.estimate.totalMicros });
+          setEstimateOverride({ model: sent.key, referenceCount: sent.referenceCount, totalMicros: outcome.estimate.totalMicros });
           return `예상 금액이 ${usdText(sent.micros)}에서 ${usdText(outcome.estimate.totalMicros)}로 바뀌었어요(가격표 ${outcome.estimate.priceTable}). 요청은 보내지 않았어요. 새 금액을 확인했으면 '공정 시작'을 다시 눌러 주세요.`;
         }
         const text = heldPaid(outcome, sent.model) ? generationHeldMessages[outcome.code] : generationMessages[outcome.code];
@@ -808,7 +813,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
     {step !== "library" && step !== "analyze" && libraryFeedback}
     {/* 원본 전체 화면에는 이 설정 줄이 없다(엔진·모델은 분석 화면에서 고른다). 미등록일 때만 안내로 남긴다. */}
     {settings && (!original || !ready) && <p className={panel.note} aria-label="Style DNA 설정">{ready ? `분석 모델 ${settings.analysisModel} · Gemini 등록 버전 ${version}` : "이미지 분석 모델이 등록되지 않아 실행할 수 없어요. API키등록·플랫폼연동에서 등록해 주세요."}
-      {` · 시험 생성 모델 ${[...settings.testModels.map(model => model.label), ...generationChoices.map(item => item.label)].join(", ")}`}</p>}
+      {` · 시험 생성 모델 ${[...settings.testModels.map(model => model.label), ...generationChoices.map(generationChoiceLabel)].join(", ")}`}</p>}
 
 
     {!original && <div className={styles.nav}>
@@ -992,7 +997,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
       attach={attach} onAttach={value => { changed(); setAttach(value); }}
       reference={reference && { href: reference.href, name: reference.file.name }} referenceAccept={referenceImage.accept}
       onReference={file => { changed(); pickReference(file); }} onReferenceClear={() => { changed(); pickReference(null); }}
-      models={testModels} model={activeModel}
+      models={testModels} model={activeKey}
       onModel={value => { changed(); setTestModel(value as Model); }} ratio={ratio} ratios={styleDnaRatio.options} onRatio={value => { changed(); setRatio(value); }}
       ratioFixed={generation ? `${generation.aspectRatio} (${generation.size.replace("x", "×")} 고정)` : undefined}
       estimate={generation && usageBased(generation)
@@ -1001,7 +1006,7 @@ function StyleDnaWorkflow({ layout = "panel", account = "" }: Props) {
         ? `예상 금액 ${usdText(expectedMicros)} (출력 ${generation.size.replace("x", "×")} 1장${referenceCount ? " + 참조 1장" : ""}, 가격표 ${generation.estimate.priceTable}) · 실제 청구는 공급자 정산 뒤 확정돼요.`
         : undefined}
       sendNote={generation
-        ? `'공정 시작'을 누르면 버전 ${chosen?.revision ?? "-"}의 ${editing ? "직접 편집한 프롬프트" : "프롬프트"}${attach ? reference ? "와 고른 참조 이미지" : "와 원본 이미지" : ""}를 ${generation.vendor} ${generationName}(${generation.modelId}, 키 등록 버전 ${generation.credentialVersion})에 보내 시험 이미지 1장을 만들고 보관해요(호출 1건).`
+        ? `'공정 시작'을 누르면 버전 ${chosen?.revision ?? "-"}의 ${editing ? "직접 편집한 프롬프트" : "프롬프트"}${attach ? reference ? "와 고른 참조 이미지" : "와 원본 이미지" : ""}를 ${relay ? `${relay}를 거쳐 ` : ""}${generation.vendor} ${generationModelLabel(generation.id, generation.label)}(${generation.modelId}, ${relay ? `${relay} ` : ""}키 등록 버전 ${generation.credentialVersion})에 보내 시험 이미지 1장을 만들고 보관해요(호출 1건).`
         : `'공정 시작'을 누르면 버전 ${chosen?.revision ?? "-"}의 ${editing ? "직접 편집한 프롬프트" : "프롬프트"}${attach ? reference ? "와 고른 참조 이미지" : "와 원본 이미지" : ""}를 Gemini 이미지 모델에 보내 시험 이미지 1장을 만들고 보관해요(호출 1건).`}
       paidNote={generation ? `생성 1회마다 ${generationName} 호출 1건(유료)이 발생해요. 장당 금액 상한은 없고, ${usage ? "금액은 생성 뒤 실제 사용량으로 정해져요." : "위 금액은 예상가예요."}`
         : "생성 1회마다 등록한 Gemini 이미지 호출 1건(유료)이 발생합니다."}

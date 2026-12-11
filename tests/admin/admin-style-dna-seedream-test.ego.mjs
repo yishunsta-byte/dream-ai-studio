@@ -121,7 +121,17 @@ const wrapper = String.raw`(() => {
   // GPT Image 2.6(P2-02-STYLE-DNA-GPT-IMAGE-UI, 서버 4ba5eecc 계약): usage 기반 줄(금액 칸 없음). ?seedream=gpt
   const gpt = { ...row, id: "gpt-image-2.6", label: "GPT Image 2.6", vendor: "OpenAI", provider: "openai", modelId: "gpt-image-2.6-sunburst",
     estimate: { kind: "usage_based", priceTable: "openai-gpt-image-2.6-sunburst-2026-11", currency: "USD", unit: "micros" } };
-  const models = { [row.id]: row, ...(mode === "flux" && { [flux.id]: flux }), ...(mode === "gpt" && { [gpt.id]: gpt }) };
+  // fal·Replicate 중계 줄(FRONT-FAL-RELAY-CHOICE-1212, 서버 0edb5b7a 계약): 같은 모델 id에 provider·route가 경로 이름. ?seedream=relay
+  const relays = {
+    "flux-2-pro@fal": { ...flux, provider: "fal", route: "fal", modelId: "fal-ai/flux-2-pro", credentialVersion: 3,
+      estimate: { ...flux.estimate, priceTable: "fal-flux-2-pro-2026-12-10", withoutReference: 32000, withReference: 47000 } },
+    "flux-2-pro@replicate": { ...flux, provider: "replicate", route: "replicate", modelId: "black-forest-labs/flux-2-pro", credentialVersion: 4,
+      estimate: { ...flux.estimate, priceTable: "replicate-flux-2-pro-2026-12-10", withoutReference: 31000, withReference: 46000 } },
+    "seedream-5.5@fal": { ...row, provider: "fal", route: "fal", modelId: "bytedance/seedream/v5.5/text-to-image", credentialVersion: 3,
+      estimate: { ...row.estimate, priceTable: "fal-seedream-v5.5-2026-12-10", withoutReference: 21000, withReference: 29000 } },
+  };
+  const models = { [row.id]: row, ...((mode === "flux" || mode === "relay") && { [flux.id]: flux }), ...(mode === "gpt" && { [gpt.id]: gpt }) };
+  const pick = (options) => options.route ? (mode === "relay" ? relays[options.model + "@" + options.route] : undefined) : models[options.model];
   const quote = (model, refs, total) => {
     const outputMicros = model.id === flux.id && refs ? model.estimate.withoutReference : total - refs * 8000;
     return { priceTable: model.estimate.priceTable, currency: "USD", unit: "micros", referenceCount: refs,
@@ -130,7 +140,7 @@ const wrapper = String.raw`(() => {
   const json = (value, status) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
   let inner;
   const make = (id, options, upload, refs, total, persist = true) => {
-    const model = models[options.model];
+    const model = pick(options);
     const fixture = window.__premiere.styleDna;
     const record = fixture.records.find((item) => item.id === id);
     if (!record) return null;
@@ -152,13 +162,14 @@ const wrapper = String.raw`(() => {
     return { test };
   };
   const generate = async (id, options, upload, text) => {
-    const model = models[options.model];
+    const model = pick(options);
     S.log.push({ method: "POST", id, upload, options, text });
+    if (!model) return json({ code: "invalid_input" }, 400);
     const prior = S.done[options.requestId];
     if (prior) return json({ code: "request_conflict" }, 409);
     const existing = Object.keys(S.done).find(key => S.done[key].id === id && S.done[key].pending);
     if (existing) return json({ code: "generation_in_progress", requestId: existing, ...led(S.done[existing]) }, 409);
-    if (options.credentialVersion !== 7) return json({ code: "stale_credential" }, 409);
+    if (options.credentialVersion !== model.credentialVersion) return json({ code: "stale_credential" }, 409);
     const refs = upload || options.attachImage ? 1 : 0;
     // 서버 4ba5eecc: usage 기반은 billing만(금액 칸 섞이면 400), 고정가에 billing을 보내도 400
     if (model.id === gpt.id ? options.billing !== "usage_based" || "expectedCostMicros" in options : "billing" in options)
@@ -197,7 +208,7 @@ const wrapper = String.raw`(() => {
       if (!response.ok || S.mode === "none") return response;
       const body = await response.json();
       body.settings.generationModels = S.mode === "bad" ? [{ ...row, modelId: "other-model" }]
-        : Object.values(models).map(model => ({ ...model, apiKey: "seedream-secret-should-not-render" }));
+        : [...Object.values(models), ...(S.mode === "relay" ? Object.values(relays) : [])].map(model => ({ ...model, apiKey: "seedream-secret-should-not-render" }));
       return json(body, response.status);
     }
     const match = /^\/api\/admin\/style-dna\/([^/]+)\/test-image(?:\?requestId=([^&]+))?$/.exec(path);
@@ -284,6 +295,7 @@ const source = (micros, reference) => `AI 생성 출처 BytePlus · dola-seedrea
 const results = [];
 const fluxResults = [];
 const gptResults = [];
+const relayResults = [];
 try {
   for (const [width, height] of [[1280, 900], [390, 844]]) {
     const full = width === 1280;
@@ -904,6 +916,54 @@ try {
     await control({ heldReply: "same" });
     assert.deepEqual([v.overflow, v.external, v.secret], [0, [], false]);
     gptResults.push({ width, posts: (await log()).filter((row) => row.method === "POST").length, billing: "usage_based", held504: { posts: 1, gets: 2 }, mismatch });
+
+    console.log("STEP 16 fal·Replicate 중계 경로 선택 " + width);
+    // FRONT-FAL-RELAY-CHOICE-1212: 같은 FLUX.2 pro라도 직접·fal·Replicate를 따로 고르고, 요청에 경로와 그 중계 키 버전·그 경로 금액을 싣는다.
+    await page.evaluate(() => sessionStorage.clear());
+    await open(`styleDnaReport=1&styleDnaSeed=1&seedream=relay&w=${width}`);
+    await analyze();
+    v = await state();
+    assert.deepEqual(v.options.filter(([value]) => !value.startsWith("gemini")), [
+      ["seedream-5.5", "Seedream 5.5(ByteDance) · 1024×1024"], ["flux-2-pro", "FLUX.2 pro(Black Forest Labs) · 1024×1024"],
+      ["flux-2-pro@fal", "FLUX.2 pro · fal.ai 경유 · 1024×1024"], ["flux-2-pro@replicate", "FLUX.2 pro · Replicate 경유 · 1024×1024"],
+      ["seedream-5.5@fal", "Seedream 5.5 · fal.ai 경유 · 1024×1024"]]);
+    // 390px에서도 고른 중계 줄 이름이 칸 안에 다 보인다(경로 이름이 잘리지 않음)
+    assert.equal(await page.evaluate((MODEL) => { const select = eval(MODEL);
+      const probe = document.createElement("span"); probe.style.cssText = "position:absolute;visibility:hidden;white-space:nowrap;font:" + getComputedStyle(select).font;
+      probe.textContent = [...select.options].find((option) => option.value === "flux-2-pro@replicate").textContent; document.body.append(probe); const fits = probe.offsetWidth <= select.clientWidth - 32; probe.remove(); return fits; }, MODEL), true);
+    await typeInto(MODEL, "flux-2-pro@replicate");
+    await typeInto(SUBJECT, "a synthetic city bicycle");
+    v = await state();
+    assert.equal(v.model, "flux-2-pro@replicate");
+    assert.match(v.estimate ?? "", /^예상 금액 \$0\.046 .*가격표 replicate-flux-2-pro-2026-12-10/);
+    assert.equal(v.send, "'공정 시작'을 누르면 버전 1의 프롬프트와 원본 이미지를 Replicate를 거쳐 Black Forest Labs FLUX.2 pro(black-forest-labs/flux-2-pro, Replicate 키 등록 버전 4)에 보내 시험 이미지 1장을 만들고 보관해요(호출 1건).");
+    assert.match(v.paid ?? "", /^생성 1회마다 FLUX\.2 pro\(Replicate 경유\) 호출 1건\(유료\)/);
+    assert.deepEqual(v.ratio.slice(0, 1), [true], "중계 경로도 화면비 고정");
+    await run(1, "replicate relay submit");
+    const [relayPost] = await log();
+    assert.deepEqual([relayPost.options.model, relayPost.options.route, relayPost.options.credentialVersion, relayPost.options.expectedCostMicros],
+      ["flux-2-pro", "replicate", 4, 46000]);
+    await until((TS) => /Replicate/.test(eval(TS).querySelector("[aria-label='생성 출처']")?.textContent ?? ""), "replicate source", TS);
+    v = await state();
+    assert.equal(v.source, "AI 생성 출처 Replicate · black-forest-labs/flux-2-pro · 1024×1024 · 예상 $0.046(참조 1장 포함) · 실제 청구 미확정");
+    await shot(`relay-replicate-${width}.png`);
+    // fal 경로 견적 바뀜: 새 금액은 그 경로에만 붙고, 직접 연결 FLUX.2 pro 금액은 그대로다. 자동 재전송 없음.
+    await control({ price: 50000 });
+    await typeInto(MODEL, "flux-2-pro@fal");
+    await run(2, "fal relay revised quote");
+    const falPost = (await log())[1];
+    assert.deepEqual([falPost.options.route, falPost.options.credentialVersion, falPost.options.expectedCostMicros], ["fal", 3, 47000]);
+    assert.match(await notice(), /\$0\.047에서 \$0\.050로/);
+    assert.match((await state()).estimate, /^예상 금액 \$0\.050 /);
+    await typeInto(MODEL, "flux-2-pro");
+    assert.match((await state()).estimate, /^예상 금액 \$0\.045 /, "다른 경로에 새 견적이 번지지 않음");
+    await typeInto(MODEL, "flux-2-pro@fal");
+    assert.match((await state()).estimate, /^예상 금액 \$0\.050 /);
+    await settle(800);
+    assert.equal((await log()).length, 2, "견적 바뀜 뒤 자동 재전송 0");
+    v = await state();
+    assert.deepEqual([v.overflow, v.external, v.secret], [0, [], false]);
+    relayResults.push({ width, posts: (await log()).length, replicate: { route: "replicate", credentialVersion: 4 }, falQuoteChanged: true });
   }
 } finally {
   await task.finish({ keep: [] }).catch(() => {});
@@ -911,3 +971,4 @@ try {
 console.log("SEEDREAM-UI " + JSON.stringify(results));
 console.log("FLUX2-UI " + JSON.stringify(fluxResults));
 console.log("GPT-IMAGE-UI " + JSON.stringify(gptResults));
+console.log("RELAY-UI " + JSON.stringify(relayResults));

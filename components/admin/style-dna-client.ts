@@ -6,7 +6,7 @@ import {
   type StyleDnaComparison, type StyleDnaComparisonFrame, type StyleDnaGenerationRequestModel, type StyleDnaUsageEstimate, type StyleDnaUsageGeneration,
   type StyleDnaUsageGenerationModelSetting,
   type StyleDnaGeneratedModel, type StyleDnaGeneration, type StyleDnaGenerationEstimate, type StyleDnaGenerationFailure, type StyleDnaGenerationModelSetting,
-  type StyleDnaOptions, type StyleDnaRecord, type StyleDnaRecordedEngine, type StyleDnaResultModel, type StyleDnaSummary, type StyleDnaTestModel, type StyleDnaTestResult,
+  type StyleDnaGenerationRoute, type StyleDnaOptions, type StyleDnaRecord, type StyleDnaRecordedEngine, type StyleDnaResultModel, type StyleDnaSummary, type StyleDnaTestModel, type StyleDnaTestResult,
 } from "@/lib/reference-analysis/style-dna-contract";
 import { acceptsEngineModel, readStyleDnaEngineSettings, type StyleDnaEngineSettings } from "./style-dna-engine-credentials-client";
 import {
@@ -37,6 +37,21 @@ function readUsageEstimate(value: unknown, extra: readonly string[] = []): (Styl
     || !onlyKeys(row, ["kind", "priceTable", "currency", "unit", ...extra])) return null;
   return row as StyleDnaUsageEstimate & Record<string, unknown>;
 }
+// 중계 경로 줄(BACKEND-FAL-REPLICATE-1210, 서버 0edb5b7a): 같은 모델 id라도 provider·route가 "fal"·"replicate"다.
+// Replicate는 FLUX.2 pro만(주인님 결정 2026-12-10). 중계 모델 ID는 공용 계약에 상수가 없어 모양(안전한 경로 글자)만 본다.
+export const styleDnaRelayRoutes: Record<StyleDnaGenerationRoute, { label: string; models: readonly StyleDnaGeneratedModel[] }> = {
+  fal: { label: "fal.ai", models: ["seedream-5.5", "flux-2-pro"] },
+  replicate: { label: "Replicate", models: ["flux-2-pro"] },
+};
+const relayModelId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*){1,3}$/.test(value) && value.length <= 128;
+const relayRoute = (value: unknown): value is StyleDnaGenerationRoute => value === "fal" || value === "replicate";
+/** 고르는 칸의 값: 직접 연결은 모델 id, 중계 경로는 "모델 id@경로"(같은 모델이라도 공급자·금액이 달라 따로 고른다). */
+export const generationChoiceKey = (choice: Pick<GenerationChoice, "id"> & { route?: StyleDnaGenerationRoute }) =>
+  choice.route ? `${choice.id}@${choice.route}` : choice.id;
+/** 고르는 칸 이름: 중계 경로는 좁은 화면에서 잘리지 않게 제작사 대신 "· fal.ai 경유"처럼 경로를 붙인다(제작사는 보내기 안내에 적는다). */
+export const generationChoiceLabel = (choice: GenerationChoice) => "route" in choice && choice.route
+  ? `${generationModelLabel(choice.id, choice.label)} · ${styleDnaRelayRoutes[choice.route].label} 경유`
+  : `${generationModelLabel(choice.id, choice.label)}(${choice.vendor})`;
 export function styleDnaGenerationChoices(settings: Pick<StyleDnaSettings, "generationModels"> | null | undefined): GenerationChoice[] {
   const raw = settings?.generationModels;
   if (!Array.isArray(raw) || raw.length > 10) return [];
@@ -60,11 +75,18 @@ export function styleDnaGenerationChoices(settings: Pick<StyleDnaSettings, "gene
     }
     const known = typeof row.id === "string" && Object.hasOwn(styleDnaGeneratedModels, row.id) ? styleDnaGeneratedModels[id] : null;
     const estimate = row.estimate && typeof row.estimate === "object" ? row.estimate as Record<string, unknown> : null;
-    if (!known || seen.has(id) || row.provider !== known.provider || row.modelId !== known.modelId || row.size !== known.size || row.aspectRatio !== known.aspectRatio
+    // 중계 줄: route가 있으면 provider도 같은 이름이고, 그 경로가 지원하는 모델만 받는다. route가 없으면 직접 연결 계약 값과 같아야 한다.
+    const route = row.route === undefined ? undefined : relayRoute(row.route) ? row.route : null;
+    const key = route ? `${id}@${route}` : id;
+    const source = route === null || !known ? false
+      : route ? row.provider === route && styleDnaRelayRoutes[route].models.includes(id) && relayModelId(row.modelId)
+      : row.provider === known.provider && row.modelId === known.modelId;
+    if (!known || !source || seen.has(key) || row.size !== known.size || row.aspectRatio !== known.aspectRatio
       || !versionOk || !estimate || "kind" in estimate || typeof estimate.priceTable !== "string" || estimate.currency !== "USD" || estimate.unit !== "micros"
       || !micros(estimate.withoutReference) || !micros(estimate.withReference)) return [];
-    seen.add(id);
-    return [{ id, label: known.label, vendor: known.vendor, provider: known.provider, modelId: known.modelId, size: known.size, aspectRatio: known.aspectRatio,
+    seen.add(key);
+    return [{ id, label: known.label, vendor: known.vendor, provider: route ?? known.provider, modelId: route ? row.modelId as string : known.modelId,
+      size: known.size, aspectRatio: known.aspectRatio, ...(route && { route }),
       credentialVersion: version as number, estimate: { priceTable: estimate.priceTable as string, currency: "USD" as const, unit: "micros" as const,
         withoutReference: estimate.withoutReference as number, withReference: estimate.withReference as number } }];
   });
@@ -87,7 +109,11 @@ export function readGenerationEstimate(value: unknown): StyleDnaGenerationEstima
 export function readGeneration(value: unknown, model?: string): StyleDnaGeneration | StyleDnaUsageGeneration | null {
   const row = value && typeof value === "object" ? value as Record<string, unknown> : null;
   if (row && "kind" in ((row.estimate ?? {}) as object)) return readUsageGeneration(row, model);
-  const source = Object.entries(styleDnaGeneratedModels).find(([id, known]) =>
+  // 중계 출처(provider fal·replicate)는 모델 id를 알아야 그 경로가 지원하는 모델인지 확인할 수 있다. 모델 ID는 모양만 본다.
+  const relay = relayRoute(row?.provider) && model !== undefined && Object.hasOwn(styleDnaGeneratedModels, model)
+    && styleDnaRelayRoutes[row.provider as StyleDnaGenerationRoute].models.includes(model as StyleDnaGeneratedModel) && relayModelId(row?.modelId)
+    ? { provider: row!.provider as StyleDnaGenerationRoute, modelId: row!.modelId as string } : null;
+  const source = relay ?? Object.entries(styleDnaGeneratedModels).find(([id, known]) =>
     (model === undefined || model === id) && known.provider === row?.provider && known.modelId === row?.modelId)?.[1];
   const png = row?.png && typeof row.png === "object" ? row.png as Record<string, unknown> : null;
   const usage = row?.usage && typeof row.usage === "object" ? row.usage as Record<string, unknown> : null;
@@ -334,11 +360,12 @@ export const refineRequest = (input: { revision: number; feedback: string }, op:
 /** 생성 공급자 모델이면 expectedCostMicros(누르기 전에 보여 준 금액)를 함께 보낸다. credentialVersion은 그 공급자 키의 등록 버전이다. */
 /** usage 기반 모델(GPT Image 2.6)은 금액 대신 billing: "usage_based"를 보낸다(둘을 함께 보내면 서버가 400). */
 export type TestInput = { revision: number; model: StyleDnaResultModel; subject: string; attachImage: boolean; aspectRatio?: string; customPrompt?: string;
-  expectedCostMicros?: number; billing?: "usage_based" };
+  expectedCostMicros?: number; billing?: "usage_based"; route?: StyleDnaGenerationRoute };
 const testFields = (input: TestInput, op: Operation) => ({ requestId: op.requestId, authorized: true, credentialVersion: op.credentialVersion,
   revision: input.revision, model: input.model, subject: input.customPrompt === undefined ? input.subject.trim() : "", attachImage: input.attachImage,
   ...(input.aspectRatio && { aspectRatio: input.aspectRatio }), ...(input.customPrompt !== undefined && { customPrompt: input.customPrompt.trim() }),
-  ...(input.expectedCostMicros !== undefined && { expectedCostMicros: input.expectedCostMicros }), ...(input.billing && { billing: input.billing }) });
+  ...(input.expectedCostMicros !== undefined && { expectedCostMicros: input.expectedCostMicros }), ...(input.billing && { billing: input.billing }),
+  ...(input.route && { route: input.route }) });
 export const testRequest = (input: TestInput, op: Operation) => JSON.stringify(testFields(input, op));
 /** 참조 이미지를 바꾼 시험(서버 styleDnaTestWithReference): multipart customReference + options(원본 첨부 끔, 파일 sha256). */
 export function testUploadRequest(input: TestInput, op: Operation, file: File, sha256: string): { body: FormData; json: false } {
