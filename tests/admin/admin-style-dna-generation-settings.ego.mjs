@@ -16,8 +16,8 @@ assert.match(base ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
 const task = await taskSpace("Seedream generation key " + Date.now());
 const page = task.page("p1");
 const KEYS = ["SYNTHETIC_ONLY_BYTEPLUS_KEY_0001", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0002", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0003", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0004",
-  // 4~6: fal("키 ID:비밀값")·콜론 없는 fal 모양·Replicate 토큰(FRONT-FAL-REPLICATE-1212). 모두 합성 값.
-  "SYNTHETIC_FAL_ID_0001:SYNTHETIC_ONLY_FAL_SECRET_0001", "SYNTHETIC_ONLY_FAL_SECRET_NO_COLON_0002", "r8_SYNTHETIC_ONLY_REPLICATE_TOKEN_0001"];
+  // 4~6: fal 한 값 키·콜론 두 개인 틀린 fal 키·Replicate 토큰(FRONT-FAL-REPLICATE-1212, 서버 0edb5b7a). 모두 합성 값.
+  "SYNTHETIC_ONLY_FAL_SINGLE_KEY_0001", "SYNTHETIC_FAL_ID_0002:SYNTHETIC:ONLY_FAL_SECRET_0002", "r8_SYNTHETIC_ONLY_REPLICATE_TOKEN_0001"];
 const CARD = `document.querySelector("[data-kind='generation'][data-provider='byteplus']")`;
 const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (fn, label, arg = null) => { for (let i = 0; i < 80; i++) { if (await page.evaluate(fn, arg).catch(() => false)) return; await settle(100); } throw new Error("timeout " + label); };
@@ -390,18 +390,19 @@ try {
     let f = await relayView("fal", "fal.ai");
     assert.deepEqual([f.heading, f.badge, f.notice], ["fal.ai 생성 키", "등록 안 됨", ""]);
     assert.deepEqual(f.links, [["https://fal.ai/docs/model-apis/authentication", "fal.ai 키 공식 문서 ↗", "_blank"], ["https://fal.ai/dashboard/keys", "fal.ai 대시보드에서 API 키 발급 ↗", "_blank"]]);
-    assert.match(f.note, /'키 ID:비밀값' 한 줄.*Seedream 5\.5와 FLUX\.2 pro를 모두/);
+    assert.equal(f.note.includes("키 ID"), false, "fal 키 모양 안내 없음");
+    assert.match(f.note, /API 키를 그대로 넣어 주세요.*Seedream 5\.5와 FLUX\.2 pro를 모두/);
     assert.match(f.model ?? "", /^Seedream 5\.5\(ByteDance\) · FLUX\.2 pro\(Black Forest Labs\) 중계 · 1024×1024 고정이에요/);
     let r = await relayView("replicate", "Replicate");
     assert.deepEqual([r.heading, r.badge], ["Replicate 생성 키", "등록 안 됨"]);
     assert.deepEqual(r.links, [["https://replicate.com/docs/topics/security/api-tokens", "Replicate API 토큰 공식 문서 ↗", "_blank"], ["https://replicate.com/account/api-tokens", "Replicate API 토큰 발급 ↗", "_blank"]]);
     assert.match(r.note, /r8_로 시작하는.*FLUX\.2 pro만.*Seedream 5\.5는 fal로만/);
     assert.equal(f.overflow, 0, "중계 카드 가로 넘침 0");
-    // 콜론 없는 fal 키: 화면이 막고 보내지 않는다(서버 styleDnaFalKey와 같은 판정)
+    // 콜론이 두 개인 fal 키: 화면이 막고 보내지 않는다(서버 styleDnaFalKey와 같은 판정)
     await relayType("fal", KEYS[5]);
     await relaySubmit("fal");
     f = await relayView("fal", "fal.ai");
-    assert.equal(f.error, "fal 키는 '키 ID:비밀값' 한 줄이에요. 콜론 하나를 사이에 두고 공백 없이 그대로 붙여 넣어 주세요.");
+    assert.equal(f.error, "API 키의 형식을 확인해 주세요.");
     assert.equal((await gen()).filter((row) => row.method === "PUT").length, 0, "형식 오류는 보내지 않음");
     // fal 키 저장 → 등록됨·버전 1, 다른 카드에 번지지 않음
     await relayType("fal", KEYS[4]);

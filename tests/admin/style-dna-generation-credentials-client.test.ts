@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { AdminPlatformIntegrations } from "@/components/admin/admin-platform-integrations";
 import {
-  generationInvalidKeyNotice, generationKeyFormatHint, generationKeyFormatHintFor, generationKeyPasteHint, generationSaveNotices,
+  generationInvalidKeyNotice, generationKeyFormatHint, generationKeyPasteHint, generationSaveNotices,
 } from "@/components/admin/admin-style-dna-generation-settings";
 import { credentialKey } from "@/lib/reference-analysis/analysis-credential-contract";
 import {
@@ -188,9 +188,10 @@ describe("fal·Replicate 중계 키 카드", () => {
     }
   });
 
-  it("fal 키만 콜론 하나를 받고, Replicate 토큰은 공통 규칙을 쓴다(서버 PUT과 같은 판정)", () => {
+  it("fal 키는 한 값과 콜론 하나를 모두 받고, Replicate 토큰은 공통 규칙을 쓴다(서버 0edb5b7a PUT과 같은 판정)", () => {
     expect(acceptsGenerationKeyFor("fal", fal)).toBe(true);
-    for (const bad of ["synthetic_fal_secret_0001_only", "a:b:synthetic_fal_secret", `${fal} `, `:${fal}`, `${fal}:`, "synthetic-fal-id-01: secret_0001"])
+    expect(acceptsGenerationKeyFor("fal", "synthetic_fal_secret_0001_only")).toBe(true);
+    for (const bad of ["a:b:synthetic_fal_secret", `${fal} `, `:${fal}`, `${fal}:`, "synthetic-fal-id-01: secret_0001"])
       expect(acceptsGenerationKeyFor("fal", bad)).toBe(false);
     expect(acceptsGenerationKeyFor("replicate", replicate)).toBe(true);
     expect(acceptsGenerationKeyFor("replicate", fal)).toBe(false);
@@ -200,9 +201,8 @@ describe("fal·Replicate 중계 키 카드", () => {
     expect(generationKeyCharactersFor("fal")(`${fal}\n`)).toBe(false);
   });
 
-  it("fal 형식 안내는 '키 ID:비밀값'을 알려 주고, 다른 공급자는 공통 안내를 쓴다", () => {
-    expect(generationKeyFormatHintFor("fal")).toContain("키 ID:비밀값");
-    expect(generationKeyFormatHintFor("replicate")).toBe(generationKeyFormatHint);
+  it("fal 키 모양을 안내하지 않고(공식 근거 없음) 발급처만 공급자별로 알려 준다", () => {
+    expect(generationKeyFormatHint).toBe("API 키의 형식을 확인해 주세요.");
     expect(generationInvalidKeyNotice("fal")).toContain("fal.ai에서 발급한 키");
     expect(generationInvalidKeyNotice("replicate")).toContain("Replicate에서 발급한 키");
   });

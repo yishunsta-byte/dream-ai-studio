@@ -13,7 +13,7 @@ import {
 // 서버가 bfl을 아직 내지 않으면 BytePlus 카드만, 내기 시작하면 BFL 카드도 그린다(어느 순서로 배포돼도 기존 카드가 깨지지 않음).
 // GPT Image 2.6(P2-02-STYLE-DNA-GPT-IMAGE-UI F3, 서버 4ba5eecc): openai 생성 키도 같은 방식의 선택 항목이다. 분석 엔진 openai 키와 다른 표·다른 버전이다.
 // fal·Replicate 중계(BACKEND-FAL-REPLICATE-1210 1단계 b2473806): 서버는 키가 등록된 계정에만 fal·replicate 칸을 싣는다(옛 화면 보호).
-// 그래서 이 화면은 두 칸을 "있으면 받는" 선택 항목으로 읽고, 칸이 없으면 '등록 안 됨'으로 본다. 키 검사는 공급자별(fal만 "키 ID:비밀값").
+// 그래서 이 화면은 두 칸을 "있으면 받는" 선택 항목으로 읽고, 칸이 없으면 '등록 안 됨'으로 본다. 키 검사는 공급자별(fal만 콜론 하나까지 받음, 서버 0edb5b7a).
 export { styleDnaGenerationCredentialPath, styleDnaGenerationKeyCharacters, styleDnaGenerationKeyLimits };
 export const styleDnaGenerationProviders = styleDnaGenerationProvider.options;
 export const styleDnaGenerationCardProviders = ["byteplus", "bfl", "openai", "fal", "replicate"] as const;

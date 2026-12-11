@@ -38,12 +38,12 @@ const info = {
     issuer: "OpenAI", note: "분석 엔진 OpenAI 키와 따로 등록·버전 관리돼요. 같은 키 값을 넣어도 돼요." },
   // fal.ai 중계(BACKEND-FAL-REPLICATE-1210): 키 하나로 Seedream 5.5·FLUX.2 pro를 함께 부른다. 크기는 서버 falOutput(1024×1024)과 같다.
   // 키 발급·문서 주소는 fal 공식 문서(fal.ai/docs/model-apis/authentication, 2026-12-12 열람): "Navigate to fal.ai/dashboard/keys", "Create Key".
-  // "키 ID:비밀값" 모양은 서버 계약(styleDnaFalKey) 규칙이다.
+  // 공식 문서는 FAL_KEY를 한 값으로만 설명하므로 모양을 안내하지 않는다(서버 0edb5b7a: 한 값·콜론 하나 둘 다 받음).
   fal: { name: "fal.ai", model: `${seedream.label}(${seedream.vendor}) · ${flux.label}(${flux.vendor}) 중계`, size: "1024×1024",
     docs: "https://fal.ai/docs/model-apis/authentication", docsLabel: "fal.ai 키", modelName: `${seedream.label}·${flux.label}(fal 중계)`,
     usage: "이미지 분석기 결과 테스트의 Seedream 5.5·FLUX.2 pro 시험 이미지 생성(fal 중계)", issuer: "fal.ai",
     keyUrl: "https://fal.ai/dashboard/keys", keyLabel: "fal.ai 대시보드에서 API 키 발급",
-    note: "fal 대시보드에서 만든 키를 '키 ID:비밀값' 한 줄 그대로 넣어 주세요. 키 하나로 Seedream 5.5와 FLUX.2 pro를 모두 불러요." },
+    note: "fal 대시보드에서 만든 API 키를 그대로 넣어 주세요. 키 하나로 Seedream 5.5와 FLUX.2 pro를 모두 불러요." },
   // Replicate 중계: FLUX.2 pro만(Replicate에 Seedream 5.5 없음, 주인님 결정 2026-12-10). 크기는 서버 replicateOutput(1024×1024)과 같다.
   // 주소·접두는 Replicate 공식 문서(replicate.com/docs/topics/security/api-tokens, 2026-12-12 열람): r8_로 시작, replicate.com/account/api-tokens에서 발급.
   replicate: { name: "Replicate", model: `${flux.label}(${flux.vendor}) 중계 · black-forest-labs/flux-2-pro`, size: "1024×1024",
@@ -65,9 +65,6 @@ type ReadState = { kind: "loading" } | Awaited<ReturnType<typeof readStyleDnaGen
 // 그래서 422는 형식 재확인으로만 안내하고, 결과가 불명확한 504는 다시 저장하기 전에 등록 상태를 GET으로 확인하게 한다.
 // 화면 판정 안내(서버 422와 같은 공통 규칙). 칸 길이를 묶지 않아 붙여 넣은 긴 키가 잘린 채 저장되지 않는다(초과는 이 안내로 거절).
 export const generationKeyFormatHint = "API 키의 형식을 확인해 주세요.";
-/** fal 키는 콜론 하나로 나뉜 "키 ID:비밀값"이라 형식 안내를 따로 둔다. */
-export const generationKeyFormatHintFor = (provider: StyleDnaGenerationProvider) => provider === "fal"
-  ? "fal 키는 '키 ID:비밀값' 한 줄이에요. 콜론 하나를 사이에 두고 공백 없이 그대로 붙여 넣어 주세요." : generationKeyFormatHint;
 export const generationKeyPasteHint = "붙여 넣은 값에 공백·줄바꿈·쉼표처럼 키에 쓰지 않는 글자가 있어 넣지 않았어요. 키만 다시 복사해 붙여 넣어 주세요.";
 export const generationInvalidKeyNotice = (provider: StyleDnaGenerationProvider) =>
   `서버가 API 키 형식을 받아들이지 않았어요. ${info[provider].issuer}에서 발급한 키를 앞뒤 공백 없이 그대로 붙여 넣었는지 확인해 주세요.`;
@@ -176,7 +173,7 @@ function GenerationCard({ provider, initial, onDenied }: {
     }
     // 서버와 같은 공통 판정: 다듬거나 잘라서 보내지 않는다(앞뒤 공백·줄바꿈이 섞이면 그대로 거절).
     const apiKey = keyField.current?.value ?? "";
-    const issue = !apiKey ? "API 키를 입력해 주세요." : !acceptsGenerationKeyFor(provider, apiKey) ? generationKeyFormatHintFor(provider) : undefined;
+    const issue = !apiKey ? "API 키를 입력해 주세요." : !acceptsGenerationKeyFor(provider, apiKey) ? generationKeyFormatHint : undefined;
     setError(issue);
     if (issue) {
       focus.current = "key";
