@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { AUTH_MESSAGES, adminLoginPath, authMode, authReady, isAdminPath, isAllowedEmail, isAnonymousPublicPath, isPublicPath, loginPath, supabasePublicConfig } from "@/lib/auth/config";
 import { COVER_ALLOW, isCoverReadMethod, parseCoverPath } from "@/lib/public-showcase/cover-path";
 import { parsePlaybackPath } from "@/lib/public-showcase/playback-path";
+import { formatProxyAuthMs, proxyAuthTimingHeader } from "@/lib/observability/proxy-timing";
 
 function deny(request: NextRequest, status: 401 | 403 | 503, code: string, message: string, carry?: NextResponse) {
   const { pathname, search } = request.nextUrl;
@@ -55,6 +56,8 @@ export async function proxy(request: NextRequest) {
   const config = supabasePublicConfig();
   if (!config || !authReady()) return deny(request, 503, "AUTH_UNAVAILABLE", AUTH_MESSAGES.unavailable);
 
+  // 바깥에서 보낸 앞단 시간 머리글은 믿지 않는다(로그인 확인이 끝난 요청에만 아래에서 다시 쓴다).
+  request.headers.delete(proxyAuthTimingHeader);
   let response = NextResponse.next({ request });
   const supabase = createServerClient(config.url, config.anonKey, {
     cookies: {
@@ -67,11 +70,18 @@ export async function proxy(request: NextRequest) {
     },
   });
   // 세션을 새로 고친다. getUser는 Supabase 인증 서버에 토큰을 확인한다.
+  const authStartedAt = performance.now();
   const { data: { user } } = await supabase.auth.getUser();
+  const authMs = performance.now() - authStartedAt;
   if (isPublicPath(request.nextUrl.pathname)) return response;
   if (!user) return deny(request, 401, "AUTH_REQUIRED", AUTH_MESSAGES.required, response);
   if (!isAllowedEmail(user.email)) return deny(request, 403, "AUTH_FORBIDDEN", AUTH_MESSAGES.forbidden, response);
-  return response;
+  // BACKEND-PROXY-AUTH-TIMING-1211: 로그인 확인 시간을 뒤 경로로 넘긴다(관리자 GET의 Server-Timing에 proxy-auth로 표시).
+  // 요청 머리글을 바꾸면 응답을 다시 만들어야 하므로, 세션 갱신 쿠키는 그대로 옮겨 싣는다.
+  request.headers.set(proxyAuthTimingHeader, formatProxyAuthMs(authMs));
+  const forwarded = NextResponse.next({ request });
+  response.cookies.getAll().forEach((cookie) => forwarded.cookies.set(cookie));
+  return forwarded;
 }
 
 export const config = {
