@@ -109,6 +109,9 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
     const fetchOptions = { signal, cache: "no-store", credentials: "omit", redirect: "error" } as const;
     const authorized = { authorization: `Key ${apiKey}`, accept: "application/json" };
     let received = false;
+    let submitted: string | undefined;
+    const cancel = (id: string) => Promise.resolve().then(() => send(queueUrl(model, id, "/cancel"), { method: "PUT", headers: authorized,
+      signal: AbortSignal.timeout(3_000), cache: "no-store", credentials: "omit", redirect: "error" })).then(reply => { void reply.body?.cancel().catch(() => {}); }, () => {});
     try {
       const body = { prompt, image_size: { width: falOutput.width, height: falOutput.height }, output_format: "png", enable_safety_checker: true,
         ...(model === "seedream-5.5" && { num_images: 1, watermark: false }), ...(image && { image_urls: [image] }) };
@@ -123,6 +126,7 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
       }
       received = true;
       const { request_id: id } = accepted.parse(await providerJson(response, signal));
+      submitted = id;
       let done = false;
       for (let checks = 0; checks < 80 && !done; checks++) {
         signal.throwIfAborted();
@@ -138,6 +142,7 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
         if (state.status !== "COMPLETED") continue;
         if (state.error !== undefined && state.error !== null) throw new FluxGenerationError(completedFailure(state.error, state.error_type), false);
         done = true;
+        submitted = undefined; // 끝난 작업은 취소할 것이 없다
       }
       if (!done) throw new FluxGenerationError("generation_result_lost", true);
       const result = await send(queueUrl(model, id), { ...fetchOptions, headers: authorized });
@@ -170,10 +175,12 @@ export function createFalAdapter(send: typeof fetch, options: { deadlineMs?: num
       return { image: measured, source, png: { sha256: createHash("sha256").update(bytes).digest("hex"), width, height, byteLength: bytes.length },
         usage: { generatedImages: 1 } };
     } catch (error) {
-      if (error instanceof FluxGenerationError) throw error;
-      throw new FluxGenerationError(received
+      const failure = error instanceof FluxGenerationError ? error : new FluxGenerationError(received
         ? signal.aborted ? "generation_result_lost" : "invalid_model_response"
         : "generation_submission_unknown", true);
+      // 결과를 잃은 채 떠나면 공급자 쪽 작업이 계속 돌아 청구될 수 있다: 받아 둔 번호로 취소를 한 번만 보낸다(3초, 실패는 무시).
+      if (submitted && failure.code === "generation_result_lost") await cancel(submitted);
+      throw failure;
     }
   } };
 }

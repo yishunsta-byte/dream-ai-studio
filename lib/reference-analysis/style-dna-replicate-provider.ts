@@ -70,6 +70,10 @@ export function createReplicateAdapter(send: typeof fetch, options: { deadlineMs
     const fetchOptions = { signal, cache: "no-store", credentials: "omit", redirect: "error" } as const;
     const authorized = { authorization: `Bearer ${apiKey}`, accept: "application/json" };
     let received = false;
+    let submitted: string | undefined;
+    const cancel = (id: string) => Promise.resolve().then(() => send(`${replicateApiOrigin}/v1/predictions/${id}/cancel`, { method: "POST",
+      headers: authorized, signal: AbortSignal.timeout(3_000), cache: "no-store", credentials: "omit", redirect: "error" }))
+      .then(reply => { void reply.body?.cancel().catch(() => {}); }, () => {});
     try {
       const input = { prompt, aspect_ratio: "custom", width: replicateOutput.width, height: replicateOutput.height, output_format: "png",
         safety_tolerance: 2, ...(image && { input_images: [image] }) };
@@ -85,6 +89,7 @@ export function createReplicateAdapter(send: typeof fetch, options: { deadlineMs
       received = true;
       let state = prediction.parse(await providerJson(response, signal));
       const id = state.id;
+      submitted = id;
       for (let checks = 0; state.status === "starting" || state.status === "processing"; checks++) {
         if (checks >= 80) throw new FluxGenerationError("generation_result_lost", true);
         signal.throwIfAborted();
@@ -100,6 +105,7 @@ export function createReplicateAdapter(send: typeof fetch, options: { deadlineMs
         if (next.id !== id) throw new FluxGenerationError("invalid_model_response", true);
         state = next;
       }
+      submitted = undefined; // 끝난 예측(성공·실패·취소)은 취소할 것이 없다
       if (state.status === "failed") throw new FluxGenerationError(completedFailure(state.error, undefined), false);
       // 우리가 건 Cancel-After로 끊긴 예측: 결과가 없음이 확정이다.
       if (state.status === "canceled") throw new FluxGenerationError("provider_rejected", false);
@@ -127,10 +133,12 @@ export function createReplicateAdapter(send: typeof fetch, options: { deadlineMs
       return { image: measured, source, png: { sha256: createHash("sha256").update(bytes).digest("hex"), width, height, byteLength: bytes.length },
         usage: { generatedImages: 1 } };
     } catch (error) {
-      if (error instanceof FluxGenerationError) throw error;
-      throw new FluxGenerationError(received
+      const failure = error instanceof FluxGenerationError ? error : new FluxGenerationError(received
         ? signal.aborted ? "generation_result_lost" : "invalid_model_response"
         : "generation_submission_unknown", true);
+      // 결과를 잃은 채 떠나면 공급자 쪽 작업이 계속 돌아 청구될 수 있다: 받아 둔 번호로 취소를 한 번만 보낸다(3초, 실패는 무시).
+      if (submitted && failure.code === "generation_result_lost") await cancel(submitted);
+      throw failure;
     }
   } };
 }

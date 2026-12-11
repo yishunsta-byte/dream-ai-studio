@@ -104,6 +104,11 @@ describe("fal 어댑터", () => {
     const slow = vi.fn<typeof fetch>().mockResolvedValueOnce(json({ request_id: id })).mockImplementation(async () => json({ status: "IN_PROGRESS" }));
     await expect(createFalAdapter(slow, { deadlineMs: 12, pollDelayMs: 4 }).generate({ model: "seedream-5.5", apiKey: key, prompt: "p" }))
       .rejects.toMatchObject({ code: "generation_result_lost", keepPending: true });
+    // 결과를 잃고 떠날 때 공급자 작업을 취소한다(청구 막기). 제출은 한 번뿐이다.
+    const cancels = slow.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(cancels.map(([url]) => String(url))).toEqual([`https://queue.fal.run/bytedance/seedream/requests/${id}/cancel`]);
+    expect(new Headers(cancels[0][1]?.headers).get("authorization")).toBe(`Key ${key}`);
+    expect(slow.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
 
   it.each([

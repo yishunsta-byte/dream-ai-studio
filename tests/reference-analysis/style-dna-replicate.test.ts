@@ -113,6 +113,9 @@ describe("Replicate 어댑터", () => {
     const slow = vi.fn<typeof fetch>().mockResolvedValueOnce(json({ id, status: "starting" }, 201)).mockImplementation(async () => json({ id, status: "processing" }));
     await expect(createReplicateAdapter(slow, { deadlineMs: 12, pollDelayMs: 4 }).generate({ apiKey: key, prompt: "p" }))
       .rejects.toMatchObject({ code: "generation_result_lost", keepPending: true });
+    // 결과를 잃고 떠날 때 예측을 취소한다(Cancel-After 45초 전의 빈틈 막기). 제출 POST 하나 + 취소 POST 하나.
+    const posts = slow.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url));
+    expect(posts).toEqual([`${api}/v1/models/black-forest-labs/flux-2-pro/predictions`, `${api}/v1/predictions/${id}/cancel`]);
   });
 
   it("받은 예측 번호가 이상하면 조회하지 않는다", async () => {
