@@ -17,9 +17,11 @@ const origin = "https://studio.example.invalid";
 const updatedAt = "2026-12-10T00:00:00.000Z";
 
 describe("공급자별 키 규칙", () => {
-  it("fal은 콜론이 정확히 하나인 키만 받는다", () => {
+  it("fal은 한 값 키와 콜론 하나인 키를 받고, 콜론 둘·빈 쪽·공백은 거절한다", () => {
     expect(acceptsStyleDnaGenerationKeyFor("fal", falKey)).toBe(true);
-    for (const bad of [falKey.replace(":", ""), `${falKey}:x`, `:${falKey.split(":")[1]}`, `${falKey.split(":")[0]}:`, `${falKey} `, `${falKey}\n`,
+    // 공식 문서는 FAL_KEY를 한 값으로만 설명한다(2026-12-12): 콜론 없는 키도 받아야 한다.
+    expect(acceptsStyleDnaGenerationKeyFor("fal", falKey.replace(":", ""))).toBe(true);
+    for (const bad of [`${falKey}:x`, `:${falKey.split(":")[1]}`, `${falKey.split(":")[0]}:`, `${falKey} `, `${falKey}\n`,
       `${falKey}=`, "short:key", `${"a".repeat(200)}:${"b".repeat(60)}`]) expect(acceptsStyleDnaGenerationKeyFor("fal", bad), bad.slice(0, 12)).toBe(false);
   });
 
@@ -59,7 +61,7 @@ describe("등록 경로", () => {
 
   it("fal·replicate를 공급자별 규칙으로 등록하고, 등록한 칸만 조회에 실린다", async () => {
     const { http, store } = setup();
-    expect((await http.put(put({ provider: "fal", expectedVersion: 0, apiKey: falKey.replace(":", "") }))).status).toBe(422);
+    expect((await http.put(put({ provider: "fal", expectedVersion: 0, apiKey: `${falKey}:x` }))).status).toBe(422);
     expect((await http.put(put({ provider: "replicate", expectedVersion: 0, apiKey: falKey }))).status).toBe(422);
     expect(store.write).not.toHaveBeenCalled();
     const fal = await http.put(put({ provider: "fal", expectedVersion: 0, apiKey: falKey }));

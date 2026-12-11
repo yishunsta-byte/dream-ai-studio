@@ -889,14 +889,14 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         WHERE table_schema='dream_gemini_credentials' AND table_name='style_dna_generation_credentials' AND grantee='dream_gemini_app' ORDER BY 2,1`)).rows;
       assert.equal(grants7.length, grants.length);
       const getEmpty7 = Object.keys((await call(genPath)).body.providers as object);
-      const falNoColon = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey.replace(":", "") } });
+      const falEmptyId = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: `:${falKey.split(":")[1]}` } });
       const falTwoColons = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: `${falKey}:x` } });
       const replicateColon = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: falKey } });
       const falSaved = await call(genPath, { method: "PUT", body: { provider: "fal", expectedVersion: 0, apiKey: falKey } });
       const replicateSaved = await call(genPath, { method: "PUT", body: { provider: "replicate", expectedVersion: 0, apiKey: replicateKey } });
       const relayGet = (await call(genPath)).body.providers as Record<string, { configured: boolean; version: number }>;
       const otherGet = Object.keys((await call(genPath, { actor: 1 })).body.providers as object);
-      assert.deepEqual([code(before0007), getBefore7, getEmpty7, code(falNoColon), code(falTwoColons), code(replicateColon),
+      assert.deepEqual([code(before0007), getBefore7, getEmpty7, code(falEmptyId), code(falTwoColons), code(replicateColon),
         falSaved.status, replicateSaved.status, Object.keys(relayGet), relayGet.fal.version, relayGet.replicate.version, otherGet,
         (await readCalls()).length - callsBefore7, await byteplusVersion()],
         ["503:storage_unavailable", ["byteplus", "bfl", "openai"], ["byteplus", "bfl", "openai"], "422:invalid_key", "422:invalid_key", "422:invalid_key",
@@ -920,7 +920,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
       assert.deepEqual(await checksOf(), checks0007);
       out("fal-replicate", { stage: "0007 keys", install0007: sha(install7.replaceAll("\r\n", "\n")), rollback0007: sha(rollback7.replaceAll("\r\n", "\n")),
         before0007: code(before0007), checksAfter0007: checks0007, appColumnPrivileges: grants7.length,
-        register: { falNoColon: code(falNoColon), falTwoColons: code(falTwoColons), replicateWithColon: code(replicateColon), fal: "200 version 1",
+        register: { falEmptyId: code(falEmptyId), falTwoColons: code(falTwoColons), replicateWithColon: code(replicateColon), fal: "200 version 1",
           replicate: "200 version 1", providerCalls: 0, keysInCiphertext: false, otherAccount: otherGet, unconfiguredGetKeys: getEmpty7 },
         rollback: { blocked: "STYLE_DNA_GENERATION_ROLLBACK_RELAY_KEYS", notInstalled: "STYLE_DNA_GENERATION_ROLLBACK_0007_NOT_INSTALLED",
           afterKeysRemoved: afterRollback7, putAfterRollback: code(rolledPut7) } });
@@ -938,7 +938,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
       type FalRow = { id: string; provider: string; route?: string; modelId: string; credentialVersion: number; estimate: Record<string, unknown> };
       const falRowsListed = (generation(await call(listPath)) as unknown as FalRow[]).filter(item => item.route === "fal");
       assert.deepEqual(falRowsListed.map(item => [item.id, item.provider, item.modelId, item.credentialVersion, item.estimate.withoutReference, item.estimate.withReference]),
-        [["seedream-5.5", "fal", "bytedance/seedream/v5.5", 1, 30_000, 42_000], ["flux-2-pro", "fal", "fal-ai/flux-2-pro", 1, 30_000, 45_000]]);
+        [["seedream-5.5", "fal", "bytedance/seedream/v5.5/text-to-image", 1, 30_000, 42_000], ["flux-2-pro", "fal", "fal-ai/flux-2-pro", 1, 30_000, 45_000]]);
       const falChanged = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 20_000) });
       const seedId = randomUUID();
       const seedFal = await call(falTestPath, { method: "POST", body: falBody("seedream-5.5", 30_000, seedId) });
@@ -966,7 +966,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         ["result", "/fal-ai/flux-2-pro/requests/<id>", keyTag(falKey)], ["download", "", false]]);
       assert.deepEqual([seedGen.provider, seedGen.modelId, (seedGen.estimate as { priceTable: string }).priceTable, fluxGen.provider, fluxGen.modelId,
         (fluxGen.estimate as { priceTable: string }).priceTable, sentFal[0].size, sentFal[0].format],
-        ["fal", "bytedance/seedream/v5.5", "fal-seedream-v5.5-2026-12-10", "fal", "fal-ai/flux-2-pro", "fal-flux-2-pro-2026-12-10",
+        ["fal", "bytedance/seedream/v5.5/text-to-image", "fal-seedream-v5.5-2026-12-10", "fal", "fal-ai/flux-2-pro", "fal-flux-2-pro-2026-12-10",
           { width: 1024, height: 1024 }, "png"]);
       const falLedger = (await db.query("SELECT id::text, generation_model FROM dream_style_dna.requests WHERE id = ANY($1::uuid[]) ORDER BY generation_model",
         [[seedId, falFluxId]])).rows;

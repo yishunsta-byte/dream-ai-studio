@@ -17,7 +17,7 @@ export type StyleDnaGenerationProvider = z.infer<typeof styleDnaGenerationProvid
 // 밝히고 길이·글자 종류는 밝히지 않는다. bfl_ 접두와 영숫자·밑줄은 이 규칙 안이므로 공급자별 규칙을 추측해 만들지 않는다
 // (접두를 강제하지 않는다: 접두 없는 예전 키를 막을 근거가 없다). 키가 틀리면 첫 생성에서 provider_rejected로 드러난다.
 // OpenAI 키도 같은 규칙이다(Bearer 머리글에 그대로 실리는 b64token). sk- 같은 접두는 강제하지 않는다.
-// Replicate API 토큰도 같은 규칙이다(Bearer, r8_ 접두는 강제하지 않는다). fal 키만 "<키 ID>:<비밀값>" 모양이라 따로 둔다(아래).
+// Replicate API 토큰도 같은 규칙이다(Bearer, r8_ 접두는 강제하지 않는다). fal 키는 콜론을 받을 수 있어 따로 둔다(아래).
 export const styleDnaGenerationKeyLimits = { min: 16, max: 256 } as const;
 export const styleDnaGenerationKey = z.string().min(styleDnaGenerationKeyLimits.min).max(styleDnaGenerationKeyLimits.max)
   .regex(/^[A-Za-z0-9._~+/-]+=*$/);
@@ -25,11 +25,12 @@ export const styleDnaGenerationKey = z.string().min(styleDnaGenerationKeyLimits.
 export const styleDnaGenerationKeyCharacters = (value: string) => /^[A-Za-z0-9._~+/=-]*$/.test(value);
 export const acceptsStyleDnaGenerationKey = (value: string) => styleDnaGenerationKey.safeParse(value).success;
 
-// fal 키: fal 콘솔이 주는 "<키 ID>:<비밀값>" 한 줄(Authorization: Key 머리글에 그대로 실림). 양쪽은 공통 규칙의 글자(패딩 = 없음)이고
-// 콜론은 정확히 하나다. 길이 한도는 공통과 같다. 공백·개행·두 번째 콜론·빈 쪽은 거절하고, 다듬거나 잘라서 받지 않는다.
+// fal 키: fal 대시보드가 주는 키 한 줄(Authorization: Key 머리글에 그대로 실림). 공식 문서(2026-12-12 열람, fal.ai/docs/model-apis/authentication)는
+// FAL_KEY 한 값으로만 설명하고 모양을 밝히지 않는다. 그래서 콜론 없는 한 값과 "<키 ID>:<비밀값>"(콜론 하나) 둘 다 받는다.
+// 글자는 공통 규칙(패딩 = 없음), 길이 한도도 같다. 공백·개행·두 번째 콜론·콜론 앞뒤 빈 쪽은 거절하고, 다듬거나 잘라서 받지 않는다.
 export const styleDnaFalKey = z.string().min(styleDnaGenerationKeyLimits.min).max(styleDnaGenerationKeyLimits.max)
-  .regex(/^[A-Za-z0-9._~+/-]+:[A-Za-z0-9._~+/-]+$/);
-/** 공급자별 키 규칙(서버 PUT·저장·복호화와 화면이 같이 쓴다). fal만 콜론 하나를 받는다. */
+  .regex(/^[A-Za-z0-9._~+/-]+(?::[A-Za-z0-9._~+/-]+)?$/);
+/** 공급자별 키 규칙(서버 PUT·저장·복호화와 화면이 같이 쓴다). fal만 콜론 하나까지 받는다. */
 export const styleDnaGenerationKeyFor = (provider: StyleDnaGenerationProvider) => provider === "fal" ? styleDnaFalKey : styleDnaGenerationKey;
 export const acceptsStyleDnaGenerationKeyFor = (provider: StyleDnaGenerationProvider, value: string) =>
   styleDnaGenerationKeyFor(provider).safeParse(value).success;
