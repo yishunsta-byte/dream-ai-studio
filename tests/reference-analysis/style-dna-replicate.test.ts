@@ -102,7 +102,10 @@ describe("Replicate 어댑터", () => {
     await expect(run(end({ status: "failed", error: "NSFW content detected" }))).rejects.toMatchObject({ code: "content_rejected", keepPending: false });
     await expect(run(end({ status: "failed", error: "E9243 Error Starting Prediction" }))).rejects.toMatchObject({ code: "provider_rejected", keepPending: false });
     await expect(run(end({ status: "canceled" }))).rejects.toMatchObject({ code: "provider_rejected", keepPending: false });
-    await expect(run(end({ id: "other0000", status: "processing" }))).rejects.toMatchObject({ code: "invalid_model_response", keepPending: true });
+    const mismatchedPoll = end({ id: "other0000", status: "processing" }).mockResolvedValueOnce(json({}, 202));
+    await expect(run(mismatchedPoll)).rejects.toMatchObject({ code: "invalid_model_response", keepPending: true });
+    expect(mismatchedPoll.mock.calls.map(([url]) => String(url)).filter(url => url.endsWith("/cancel")))
+      .toEqual([`${api}/v1/predictions/${id}/cancel`]);
   });
 
   it("조회의 일시 오류는 제출을 반복하지 않고 다시 묻고, 마감까지 안 끝나면 결과 분실로 남긴다", async () => {

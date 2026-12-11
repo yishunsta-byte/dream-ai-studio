@@ -137,7 +137,7 @@ export function createReplicateAdapter(send: typeof fetch, options: { deadlineMs
         ? signal.aborted ? "generation_result_lost" : "invalid_model_response"
         : "generation_submission_unknown", true);
       // 결과를 잃은 채 떠나면 공급자 쪽 작업이 계속 돌아 청구될 수 있다: 받아 둔 번호로 취소를 한 번만 보낸다(3초, 실패는 무시).
-      if (submitted && failure.code === "generation_result_lost") await cancel(submitted);
+      if (submitted && failure.keepPending) await cancel(submitted);
       throw failure;
     }
   } };
