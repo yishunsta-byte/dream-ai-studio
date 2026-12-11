@@ -92,6 +92,12 @@ export const styleDnaTestWithReference = styleDnaTest.extend({
 // "replicate"는 FLUX.2 pro에만 있다(Replicate에 Seedream 5.5 없음, 주인님 결정 2026-12-10: Seedream은 fal로만).
 export const styleDnaGenerationRoute = z.enum(["fal", "replicate"]);
 export type StyleDnaGenerationRoute = z.infer<typeof styleDnaGenerationRoute>;
+// 중계 경로별 공급자 모델 ID(공식 페이지로 확인, 2026-12-12). 서버 어댑터와 화면이 같은 값을 쓴다(화면은 목록 줄의 modelId를 이 값과 대조).
+// Replicate에는 FLUX.2 pro만 있다.
+export const styleDnaRelayModelIds = {
+  fal: { "seedream-5.5": "bytedance/seedream/v5.5/text-to-image", "flux-2-pro": "fal-ai/flux-2-pro" },
+  replicate: { "flux-2-pro": "black-forest-labs/flux-2-pro" },
+} as const satisfies Record<StyleDnaGenerationRoute, Readonly<Record<string, string>>>;
 export const styleDnaGeneratedTest = styleDnaTest.extend({
   model: z.literal("seedream-5.5"), aspectRatio: z.literal("1:1").optional(), expectedCostMicros: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
   route: z.literal("fal").optional(),

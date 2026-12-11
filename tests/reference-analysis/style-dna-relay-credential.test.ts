@@ -108,3 +108,16 @@ describe("암호화 저장소", () => {
     expect(() => openKey(long, keyFor(ring, "k1"), Buffer.from("x"), undefined, 2048)).toThrow(/auth|Unsupported state/i);
   });
 });
+
+describe("중계 모델 ID 공용 상수", () => {
+  it("어댑터가 쓰는 값과 공용 계약 값이 같다(화면 대조용)", async () => {
+    const { styleDnaRelayModelIds } = await import("@/lib/reference-analysis/style-dna-contract");
+    const { falRoutes } = await import("@/lib/reference-analysis/style-dna-fal-provider");
+    const { replicateModel } = await import("@/lib/reference-analysis/style-dna-replicate-provider");
+    expect(styleDnaRelayModelIds).toEqual({
+      fal: { "seedream-5.5": "bytedance/seedream/v5.5/text-to-image", "flux-2-pro": "fal-ai/flux-2-pro" },
+      replicate: { "flux-2-pro": "black-forest-labs/flux-2-pro" } });
+    expect([falRoutes["seedream-5.5"].modelId, falRoutes["flux-2-pro"].modelId, replicateModel])
+      .toEqual(["bytedance/seedream/v5.5/text-to-image", "fal-ai/flux-2-pro", "black-forest-labs/flux-2-pro"]);
+  });
+});

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import sharp from "sharp";
 import { z } from "zod";
-import type { StyleDnaGenerationEstimate } from "./style-dna-contract";
+import { styleDnaRelayModelIds, type StyleDnaGenerationEstimate } from "./style-dna-contract";
 import { boundedResponse, completedFailure, providerJson, referenceUri } from "./style-dna-fal-provider";
 import { FluxGenerationError, fluxEstimate } from "./style-dna-flux-provider";
 import { measureStyleDnaImage, styleDnaProviderOriginal } from "./style-dna-provider";
@@ -24,7 +24,7 @@ import type { SeedreamCredentials } from "./style-dna-seedream-provider";
 // 가격(모델 페이지): 실행 $0.015 + 입력 이미지 메가픽셀당 $0.015 + 출력 이미지 메가픽셀당 $0.015.
 //   출력 1024×1024 → $0.030. 메가픽셀 세는 방식(올림·1MP 기준)은 공개 문서에 없어 BFL 직접 연결과 같은 식(올림, 1MP=1024²)으로
 //   예상한다 — 첫 실제 생성에서 청구와 대조한다(예상 금액일 뿐 실제 청구와 별개).
-export const replicateModel = "black-forest-labs/flux-2-pro";
+export const replicateModel = styleDnaRelayModelIds.replicate["flux-2-pro"];
 export const replicateApiOrigin = "https://api.replicate.com";
 export const replicatePriceTable = "replicate-flux-2-pro-2026-12-10";
 export const replicateOutput = { width: 1024, height: 1024, size: "1024x1024" } as const;

@@ -5,7 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import sharp from "sharp";
 import { z } from "zod";
 import { readBounded } from "./read-bounded-body";
-import type { StyleDnaGenerationEstimate, StyleDnaGenerationFailure } from "./style-dna-contract";
+import { styleDnaRelayModelIds, type StyleDnaGenerationEstimate, type StyleDnaGenerationFailure } from "./style-dna-contract";
 import { FluxGenerationError, fluxEstimate } from "./style-dna-flux-provider";
 import { measureStyleDnaImage, styleDnaProviderOriginal } from "./style-dna-provider";
 import type { SeedreamCredentials } from "./style-dna-seedream-provider";
@@ -22,9 +22,9 @@ import type { SeedreamCredentials } from "./style-dna-seedream-provider";
 // FLUX.2 pro 첫 출력 메가픽셀 $0.03 + 추가 입력·출력 메가픽셀 $0.015(올림, 1MP=1024×1024) — BFL 직접 연결과 같은 식.
 export const falRoutes = {
   "seedream-5.5": { endpoint: "bytedance/seedream/v5.5/text-to-image", edit: "bytedance/seedream/v5.5/edit", app: "bytedance/seedream",
-    modelId: "bytedance/seedream/v5.5/text-to-image", priceTable: "fal-seedream-v5.5-2026-12-10" },
+    modelId: styleDnaRelayModelIds.fal["seedream-5.5"], priceTable: "fal-seedream-v5.5-2026-12-10" },
   "flux-2-pro": { endpoint: "fal-ai/flux-2-pro", edit: "fal-ai/flux-2-pro/edit", app: "fal-ai/flux-2-pro",
-    modelId: "fal-ai/flux-2-pro", priceTable: "fal-flux-2-pro-2026-12-10" },
+    modelId: styleDnaRelayModelIds.fal["flux-2-pro"], priceTable: "fal-flux-2-pro-2026-12-10" },
 } as const;
 export type FalModel = keyof typeof falRoutes;
 export const falQueueOrigin = "https://queue.fal.run";
