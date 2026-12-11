@@ -1,4 +1,4 @@
-/* global taskSpace, window, document, console, setTimeout, Event, sessionStorage, DataTransfer, File, performance, location */
+/* global taskSpace, window, document, console, setTimeout, Event, sessionStorage, DataTransfer, File, performance, location, getComputedStyle */
 import assert from "node:assert/strict";
 // P2-02 3단계 Seedream 5.5 시험 생성 화면(합성 응답). admin-hub-fixture-run.mjs 루프백 주소, ?page=style-dna-panel.
 // 합성 서버는 Seedream을 모르므로 이 시험이 문서 시작 스크립트로 앱의 fetch 대역(window.fetch 대입)을 한 겹 감싼다:
