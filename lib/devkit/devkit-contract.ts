@@ -1,6 +1,9 @@
 // 배포키트 관리자 API의 입력·응답 모양(화면과 서버가 함께 쓴다). 키 값은 응답에 절대 넣지 않는다.
 import { z } from "zod";
-import { DEVKIT_KITS } from "./backup-bundle";
+import { DEVKIT_KITS } from "./devkit-kits";
+
+// 화면이 계약 파일 하나에서 키트 목록·카탈로그를 가져다 쓸 수 있게 다시 내보낸다(node 모듈 없음).
+export { DEVKIT_CATALOG, DEVKIT_KITS, isDevkitKit, type DevkitCatalogEntry, type DevkitKit } from "./devkit-kits";
 
 export const devkitApiPath = "/api/admin/devkit/sites";
 export const devkitKit = z.enum(DEVKIT_KITS);
