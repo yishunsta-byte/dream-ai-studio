@@ -52,7 +52,7 @@ export type DevkitCheckResult = z.infer<typeof check>;
 export type DevkitFailure = { kind: "login" | "forbidden" | "failed" | "lost" } | { kind: "code"; code: string; status: number; extra?: Record<string, unknown> };
 export type DevkitOutcome<T> = { kind: "ok"; value: T } | DevkitFailure;
 
-const knownCodes = new Set(["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url",
+const knownCodes = new Set(["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url", "key_needs_reentry",
   "stale", "not_registered", "key_missing", "no_kit_version", "changed", "busy", "key_rejected", "too_many_rows", "too_large", "confirm_required",
   "unknown_backup", "kit_mismatch", "version_mismatch", "not_json", "restore_partial", "timed_out", "blocked", "unreachable", "bad_response",
   "not_installed", "supabase_unreachable"]);

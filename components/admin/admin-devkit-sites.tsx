@@ -44,6 +44,10 @@ function SiteForm({ site, locked, run, fail, say, onSite }: {
     // 키 값은 입력 칸에서 바로 읽어 요청 본문에만 싣고, 보내자마자 칸을 비운다(화면 상태에 두지 않는다).
     const typedKey = keyField.current?.value.trim() ?? "";
     if (keyField.current) keyField.current.value = "";
+    // 저장된 키가 있는데 키트 Supabase 주소만 바꾸면 서버가 key_needs_reentry로 거절한다. 보내기 전에 같은 안내를 먼저 보여 준다.
+    if (keyMode === "keep" && site.keySaved && supabaseUrl.trim() && supabaseUrl.trim() !== site.supabaseUrl) {
+      say("error", devkitFailureText({ kind: "code", code: "key_needs_reentry", status: 400 })); return;
+    }
     if (keyMode === "replace" && site.keySaved && !typedKey) { say("error", "새 관리자 키를 넣거나 '지금 키 유지'를 골라 주세요."); return; }
     const input: DevkitSiteInput = { expectedVersion: site.version, siteUrl: siteUrl.trim(), supabaseUrl: supabaseUrl.trim() || null };
     if (keyMode === "clear") input.serviceKey = null;

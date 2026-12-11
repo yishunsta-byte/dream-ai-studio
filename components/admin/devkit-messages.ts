@@ -22,6 +22,7 @@ const codeMessages: Record<string, string> = {
   invalid_site_url: "사이트 주소를 받아들이지 않았어요. https로 시작하는 공개 주소만 등록할 수 있어요.",
   invalid_supabase_url: "키트 Supabase 주소를 받아들이지 않았어요. https로 시작하는 공개 주소만 등록할 수 있어요.",
   key_needs_supabase_url: "관리자 키를 저장하려면 키트 Supabase 주소도 함께 넣어 주세요.",
+  key_needs_reentry: "키트 Supabase 주소를 바꾸면 관리자 키를 다시 넣어야 해요. '새 키로 바꾸기'를 골라 키를 함께 넣어 주세요.",
   stale: "다른 곳에서 먼저 바꿨어요. 최신 상태를 불러왔으니 확인한 뒤 다시 해 주세요.",
   not_registered: "먼저 사이트를 등록해 주세요.",
   key_missing: "키트 DB 관리자 키가 등록되어 있지 않아요.",

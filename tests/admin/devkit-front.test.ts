@@ -92,7 +92,7 @@ describe("실패 구분과 문구", () => {
   });
   it("서버 code마다 일반 실패 문구가 아닌 고유 문구가 있다", () => {
     const generic = devkitFailureText({ kind: "failed" });
-    const codes = ["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url",
+    const codes = ["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url", "key_needs_reentry",
       "stale", "not_registered", "key_missing", "no_kit_version", "changed", "busy", "key_rejected", "too_many_rows", "too_large", "confirm_required",
       "unknown_backup", "kit_mismatch", "version_mismatch", "not_json", "timed_out", "blocked", "unreachable", "bad_response",
       "not_installed", "supabase_unreachable"];
