@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import {
-  styleDnaGeneratedModels, styleDnaGenerationFailures, styleDnaGenerationRequestModel, styleDnaImageModels, styleDnaPath, styleDnaUsageGeneratedModels,
+  styleDnaGeneratedModels, styleDnaGenerationFailures, styleDnaRelayModelIds, styleDnaGenerationRequestModel, styleDnaImageModels, styleDnaPath, styleDnaUsageGeneratedModels,
   type StyleDnaComparison, type StyleDnaComparisonFrame, type StyleDnaGenerationRequestModel, type StyleDnaUsageEstimate, type StyleDnaUsageGeneration,
   type StyleDnaUsageGenerationModelSetting,
   type StyleDnaGeneratedModel, type StyleDnaGeneration, type StyleDnaGenerationEstimate, type StyleDnaGenerationFailure, type StyleDnaGenerationModelSetting,
@@ -38,12 +38,11 @@ function readUsageEstimate(value: unknown, extra: readonly string[] = []): (Styl
   return row as StyleDnaUsageEstimate & Record<string, unknown>;
 }
 // 중계 경로 줄(BACKEND-FAL-REPLICATE-1210, 서버 0edb5b7a): 같은 모델 id라도 provider·route가 "fal"·"replicate"다.
-// Replicate는 FLUX.2 pro만(주인님 결정 2026-12-10). 중계 모델 ID는 공용 계약에 상수가 없어 모양(안전한 경로 글자)만 본다.
-export const styleDnaRelayRoutes: Record<StyleDnaGenerationRoute, { label: string; models: readonly StyleDnaGeneratedModel[] }> = {
-  fal: { label: "fal.ai", models: ["seedream-5.5", "flux-2-pro"] },
-  replicate: { label: "Replicate", models: ["flux-2-pro"] },
-};
-const relayModelId = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*){1,3}$/.test(value) && value.length <= 128;
+// Replicate는 FLUX.2 pro만(주인님 결정 2026-12-10). 경로별 지원 모델과 모델 ID는 공용 계약 styleDnaRelayModelIds(서버 db243009)와 값까지 대조한다.
+export const styleDnaRelayRoutes: Record<StyleDnaGenerationRoute, { label: string }> = { fal: { label: "fal.ai" }, replicate: { label: "Replicate" } };
+/** 그 경로가 그 모델을 지원하면 공용 계약의 중계 모델 ID, 아니면 undefined. */
+const relayModelId = (route: StyleDnaGenerationRoute, model: string): string | undefined =>
+  Object.hasOwn(styleDnaRelayModelIds[route], model) ? (styleDnaRelayModelIds[route] as Readonly<Record<string, string>>)[model] : undefined;
 const relayRoute = (value: unknown): value is StyleDnaGenerationRoute => value === "fal" || value === "replicate";
 /** 고르는 칸의 값: 직접 연결은 모델 id, 중계 경로는 "모델 id@경로"(같은 모델이라도 공급자·금액이 달라 따로 고른다). */
 export const generationChoiceKey = (choice: Pick<GenerationChoice, "id"> & { route?: StyleDnaGenerationRoute }) =>
@@ -79,7 +78,7 @@ export function styleDnaGenerationChoices(settings: Pick<StyleDnaSettings, "gene
     const route = row.route === undefined ? undefined : relayRoute(row.route) ? row.route : null;
     const key = route ? `${id}@${route}` : id;
     const source = route === null || !known ? false
-      : route ? row.provider === route && styleDnaRelayRoutes[route].models.includes(id) && relayModelId(row.modelId)
+      : route ? row.provider === route && relayModelId(route, id) !== undefined && row.modelId === relayModelId(route, id)
       : row.provider === known.provider && row.modelId === known.modelId;
     if (!known || !source || seen.has(key) || row.size !== known.size || row.aspectRatio !== known.aspectRatio
       || !versionOk || !estimate || "kind" in estimate || typeof estimate.priceTable !== "string" || estimate.currency !== "USD" || estimate.unit !== "micros"
@@ -109,9 +108,9 @@ export function readGenerationEstimate(value: unknown): StyleDnaGenerationEstima
 export function readGeneration(value: unknown, model?: string): StyleDnaGeneration | StyleDnaUsageGeneration | null {
   const row = value && typeof value === "object" ? value as Record<string, unknown> : null;
   if (row && "kind" in ((row.estimate ?? {}) as object)) return readUsageGeneration(row, model);
-  // 중계 출처(provider fal·replicate)는 모델 id를 알아야 그 경로가 지원하는 모델인지 확인할 수 있다. 모델 ID는 모양만 본다.
+  // 중계 출처(provider fal·replicate)는 모델 id를 알아야 그 경로의 공용 계약 모델 ID와 대조할 수 있다.
   const relay = relayRoute(row?.provider) && model !== undefined && Object.hasOwn(styleDnaGeneratedModels, model)
-    && styleDnaRelayRoutes[row.provider as StyleDnaGenerationRoute].models.includes(model as StyleDnaGeneratedModel) && relayModelId(row?.modelId)
+    && relayModelId(row.provider as StyleDnaGenerationRoute, model) !== undefined && row.modelId === relayModelId(row.provider as StyleDnaGenerationRoute, model)
     ? { provider: row!.provider as StyleDnaGenerationRoute, modelId: row!.modelId as string } : null;
   const source = relay ?? Object.entries(styleDnaGeneratedModels).find(([id, known]) =>
     (model === undefined || model === id) && known.provider === row?.provider && known.modelId === row?.modelId)?.[1];

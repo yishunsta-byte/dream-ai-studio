@@ -43,6 +43,8 @@ describe("중계 줄 받기", () => {
       { ...replicateFlux, id: "seedream-5.5", label: "Seedream 5.5", vendor: "ByteDance" }, // Replicate에 Seedream 없음
       { ...falFlux, modelId: "https://queue.fal.run/fal-ai/flux-2-pro" },
       { ...falFlux, modelId: "fal-ai flux" },
+      { ...falFlux, modelId: "fal-ai/flux-2-pro-ultra" }, // 모양은 맞아도 공용 계약 값과 다르면 버린다
+      { ...replicateFlux, modelId: "fal-ai/flux-2-pro" }, // 다른 경로의 모델 ID
       { ...falFlux, size: "2048x2048" },
       { ...falFlux, credentialVersion: 0 },
       { ...falFlux, route: undefined }, // route 없이 provider fal이면 직접 연결 계약과 달라 버린다
@@ -70,6 +72,8 @@ describe("요청과 결과 출처", () => {
     expect(readGeneration(generation("replicate", "black-forest-labs/flux-2-pro"), "seedream-5.5")).toBeNull();
     expect(readGeneration(generation("fal", "fal-ai/flux-2-pro"))).toBeNull(); // 모델을 모르면 중계 출처를 단정하지 않는다
     expect(readGeneration(generation("fal", "../secret"), "flux-2-pro")).toBeNull();
+    expect(readGeneration(generation("fal", "fal-ai/flux-2-pro-ultra"), "flux-2-pro")).toBeNull();
+    expect(readGeneration(generation("fal", "bytedance/seedream/v5.5/text-to-image"), "seedream-5.5")).toMatchObject({ provider: "fal" });
     // 직접 연결 출처는 예전처럼 계약 값과 같아야 한다
     expect(readGeneration(generation("bfl", "flux-2-pro"), "flux-2-pro")).toMatchObject({ provider: "bfl" });
     expect(readGeneration(generation("bfl", "fal-ai/flux-2-pro"), "flux-2-pro")).toBeNull();
