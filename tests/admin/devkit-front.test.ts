@@ -83,12 +83,12 @@ describe("실패 구분과 문구", () => {
     expect(await readDevkitSites()).toEqual({ kind: "failed" });
     expect(await readDevkitSites()).toEqual({ kind: "code", code: "stale", status: 409 });
   });
-  it("부분 복원은 멈춘 표와 이미 되넣은 표 수를 알려 준다", async () => {
+  it("부분 복원은 멈춘 표·되넣은 표 수·멈춘 표 일부 반영 가능성을 알려 준다", async () => {
     stubFetch(json({ code: "restore_partial", failedTable: "posts", done: [{ name: "accounts", rows: 2 }, { name: "tags", rows: 5 }] }, 502));
     const result = await applyDevkitRestore("insta", new Blob(["{}"]), sha);
     expect(result.kind).toBe("code");
     expect(devkitFailureText(result.kind === "code" ? result : { kind: "failed" }))
-      .toBe("복원이 'posts' 표에서 멈췄어요. 그 앞 2개 표는 이미 되넣었어요. 원인을 확인한 뒤 같은 파일로 다시 복원해 주세요.");
+      .toBe("복원이 'posts' 표에서 멈췄어요. 그 앞 2개 표는 되넣었고, 'posts' 표도 일부 행이 이미 들어갔을 수 있어요. 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.");
   });
   it("서버 code마다 일반 실패 문구가 아닌 고유 문구가 있다", () => {
     const generic = devkitFailureText({ kind: "failed" });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/primitives";
 import { applyDevkitRestore, previewDevkitRestore, type DevkitFailure, type DevkitKitId, type DevkitPreview } from "./devkit-client";
 import styles from "./admin-devkit.module.css";
@@ -19,6 +19,13 @@ export function DevkitRestore({ kit, title, locked, run, fail, say }: {
   const [typed, setTyped] = useState("");
   const [working, setWorking] = useState<"preview" | "apply">();
   const fileField = useRef<HTMLInputElement>(null);
+  // 실행 버튼이 사라지면 초점을 파일 선택으로 돌린다. 처리 중엔 파일 선택이 잠겨 있으니 잠금이 풀린 뒤 옮긴다.
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || locked) return;
+    refocus.current = false;
+    fileField.current?.focus();
+  }, [locked]);
   const reset = () => { setPreview(null); setTyped(""); };
 
   function load() {
@@ -44,6 +51,7 @@ export function DevkitRestore({ kit, title, locked, run, fail, say }: {
         const result = await applyDevkitRestore(kit, file, sent.sha256, signal);
         if (signal.aborted) return;
         reset();
+        refocus.current = true; // 결과 문구는 카드의 상태 영역이 읽어 준다.
         if (result.kind !== "ok") return fail(result, signal);
         setFile(null);
         if (fileField.current) fileField.current.value = "";
@@ -71,6 +79,7 @@ export function DevkitRestore({ kit, title, locked, run, fail, say }: {
       </table>
       {preview.skippedNoKey.length > 0 && <p>기본 키가 없어 되넣지 않는 표: {preview.skippedNoKey.join(", ")}</p>}
       {skippedOther.length > 0 && <p>지금 키트 DB에 없어 되넣지 않는 표: {skippedOther.join(", ")}</p>}
+      <p className={styles.note}>같은 기본 키의 행은 백업 값으로 덮어쓰고, 없는 행은 추가해요. 기존 행을 지우지는 않아요.</p>
       <label htmlFor={`${id}-confirm`}>확인하려면 「{preview.confirm}」을 그대로 입력해 주세요</label>
       <input id={`${id}-confirm`} value={typed} autoComplete="off" spellCheck={false} disabled={locked}
         onChange={event => setTyped(event.currentTarget.value)} />

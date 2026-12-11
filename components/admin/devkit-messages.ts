@@ -54,7 +54,7 @@ export function devkitFailureText(outcome: DevkitFailure): string {
   if (outcome.code === "restore_partial") {
     const table = typeof outcome.extra?.failedTable === "string" ? outcome.extra.failedTable : "알 수 없는 표";
     const done = Array.isArray(outcome.extra?.done) ? outcome.extra.done.length : 0;
-    return `복원이 '${table}' 표에서 멈췄어요. 그 앞 ${done}개 표는 이미 되넣었어요. 원인을 확인한 뒤 같은 파일로 다시 복원해 주세요.`;
+    return `복원이 '${table}' 표에서 멈췄어요. 그 앞 ${done}개 표는 되넣었고, '${table}' 표도 일부 행이 이미 들어갔을 수 있어요. 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.`;
   }
   return codeMessages[outcome.code] ?? "요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
 }
