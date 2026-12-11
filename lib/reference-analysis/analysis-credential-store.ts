@@ -65,7 +65,7 @@ export type DevkitSiteStore = {
   findBackup(owner: string, kit: DevkitKit, sha256: string): Promise<DevkitBackupMeta | undefined>;
   open(owner: string, kit: DevkitKit): Promise<(DevkitSiteMeta & { serviceKey: string | null }) | undefined>;
   write(owner: string, kit: DevkitKit, input: { siteUrl: string; supabaseUrl: string | null; serviceKey?: string | null },
-    expectedVersion: number): Promise<DevkitSiteMeta | "stale" | "invalid_input">;
+    expectedVersion: number): Promise<DevkitSiteMeta | "stale" | "invalid_input" | "key_needs_reentry">;
   recordCheck(owner: string, kit: DevkitKit, version: number, check: DevkitCheck): Promise<boolean>;
   recordBackup(owner: string, kit: DevkitKit, version: number,
     backup: Omit<DevkitBackupMeta, "createdAt">): Promise<boolean>;
@@ -462,7 +462,10 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
           const { rows: [raw] } = await client.query(`SELECT ${devkitColumns},nonce,ciphertext,tag FROM ${devkitSitesTable}
             WHERE owner_id=$1 AND kit=$2 AND version=$3`, [owner, kit, expectedVersion]);
           if (!raw) return "stale";
-          key = openDevkitKey(owner, raw, devkitRow.parse(raw), ring);
+          const row = devkitRow.parse(raw);
+          // 저장된 키는 등록한 Supabase 주소의 키다. 주소만 바꾸면 그 키를 새 주소용으로 옮기지 않고 다시 넣게 한다.
+          if (row.key_id !== null && supabaseUrl !== null && row.supabase_url !== supabaseUrl) return "key_needs_reentry";
+          key = openDevkitKey(owner, raw, row, ring);
         }
       }
       if (key !== null && supabaseUrl === null) return "invalid_input";

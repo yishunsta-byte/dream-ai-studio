@@ -62,7 +62,10 @@ const shortsRoutes = ["shorts-analysis", "shorts-bgm-prompt", "shorts-ideas", "s
 const shortsRuntimeIncludes = Object.fromEntries(shortsRoutes.flatMap(route => [[route, nextAppRouteRuntime], [`${route}/route`, nextAppRouteRuntime]]));
 // BACKEND-ROUTE-RUNTIME-TRACE-ALL-1204: 같은 실행 시간 묶음의 다른 함수에 기대던 경로도 자기 추적에 런타임을 싣는다.
 // maxDuration을 선언한 모든 App Route가 Next 시작 런타임을 갖는지는 tests/t169-build-tracing.test.ts가 확인한다.
-const sharedRuntimeRoutes = ["/api/admin/music-semantic", "/api/admin/audio-uploads/\\[id\\]/chunks", "/api/admin/style-dna/\\[id\\]/test-image"];
+// DEVKIT-ADMIN: 배포키트 확인·백업·복원(maxDuration 300)도 자기 추적에 런타임을 싣는다.
+const devkitLongRoutes = ["check", "backup", "restore"].map(name => `/api/admin/devkit/sites/\\[kit\\]/${name}`);
+const sharedRuntimeRoutes = ["/api/admin/music-semantic", "/api/admin/audio-uploads/\\[id\\]/chunks", "/api/admin/style-dna/\\[id\\]/test-image",
+  ...devkitLongRoutes];
 const sharedRuntimeIncludes = Object.fromEntries(sharedRuntimeRoutes.flatMap(route => [[route, nextAppRouteRuntime], [`${route}/route`, nextAppRouteRuntime]]));
 const config:NextConfig={reactStrictMode:true,poweredByHeader:false,
 async rewrites() {

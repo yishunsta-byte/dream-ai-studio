@@ -133,6 +133,9 @@ const guardedRoutes = [
   "admin/shorts-vault/projects", "admin/shorts-vault/projects/[id]",
   "admin/style-dna", "admin/style-dna/[id]", "admin/style-dna/[id]/media/[media]", "admin/style-dna/[id]/refine",
   "admin/style-dna/[id]/test-image", "admin/style-dna/engine-credentials", "admin/style-dna/generation-credentials",
+  // DEVKIT-ADMIN: 배포키트 연결·상태·백업·복원(자체 관리자 검사, Style DNA와 같은 방식).
+  "admin/devkit/sites", "admin/devkit/sites/[kit]", "admin/devkit/sites/[kit]/check", "admin/devkit/sites/[kit]/backup",
+  "admin/devkit/sites/[kit]/restore",
   "assets/[id]", "assets/link", "assets/upload", "auth/logout", "auth/session",
   "backups/configuration", "backups", "characters", "exports/[id]", "jobs",
   "library/archive", "projects/[id]/finishing", "projects/[id]/production",

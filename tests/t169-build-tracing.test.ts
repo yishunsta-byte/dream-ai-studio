@@ -56,7 +56,7 @@ describe("next.config: 따로 묶이는 관리자 함수의 Next 시작 런타�
     const routes=Object.keys(import.meta.glob("../app/api/**/route.ts",{query:"?raw",import:"default",eager:false}))
       .filter(file=>/export const maxDuration\b/.test(readFileSync(resolve(file.replace("../","")),"utf8")))
       .map(file=>file.replace("../app","").replace(/\/route\.ts$/,"").replace(/\[/g,"\\[").replace(/\]/g,"\\]"));
-    expect(routes.length).toBe(17);
+    expect(routes.length).toBe(20);
     for(const route of routes){
       const keys=turbopack?[`${route}/route`]:[route,`${route}!(/**)`];
       const value=keys.flatMap(key=>includes[key]??[]);

@@ -37,6 +37,9 @@ function memoryStore() {
     write: async (_o, kit, input, expected) => {
       const now = sites.get(kit);
       if ((now?.version ?? 0) !== expected) return "stale";
+      if (input.serviceKey === undefined && now?.serviceKey && input.supabaseUrl !== null && now.supabaseUrl !== input.supabaseUrl) {
+        return "key_needs_reentry";
+      }
       const key = input.serviceKey === undefined ? (now?.serviceKey ?? null) : input.serviceKey;
       if (key !== null && input.supabaseUrl === null) return "invalid_input";
       const next = { version: expected + 1, siteUrl: input.siteUrl, supabaseUrl: input.supabaseUrl, keySaved: key !== null,
@@ -151,6 +154,25 @@ describe("배포키트 관리자 API", () => {
     const keep = await http.put(put({ expectedVersion: 1, siteUrl: "https://hong-insta.vercel.app", supabaseUrl }), route("insta"));
     expect((await keep.json()).site).toMatchObject({ version: 2, keySaved: true });
     expect(mem.sites.get("insta")?.serviceKey).toBe(serviceKey);
+  });
+
+  it("등록: Supabase 주소만 바꾸면 저장된 키를 옮기지 않고 키를 다시 넣게 한다", async () => {
+    const { http, mem } = setup();
+    await register(http);
+    const other = "https://otherproj456.supabase.co";
+    const moved = await http.put(put({ expectedVersion: 1, siteUrl: "https://hong-insta.vercel.app", supabaseUrl: other }), route("insta"));
+    expect([moved.status, await moved.json()]).toEqual([400, { code: "key_needs_reentry" }]);
+    expect(mem.sites.get("insta")).toMatchObject({ version: 1, supabaseUrl, serviceKey });
+    // 키를 지우면서 주소를 바꾸거나, 새 키를 함께 넣으면 저장된다.
+    const cleared = await http.put(put({ expectedVersion: 1, siteUrl: "https://hong-insta.vercel.app", supabaseUrl: other, serviceKey: null }), route("insta"));
+    expect((await cleared.json()).site).toMatchObject({ version: 2, supabaseUrl: other, keySaved: false });
+    const fresh = await http.put(put({ expectedVersion: 2, siteUrl: "https://hong-insta.vercel.app", supabaseUrl, serviceKey }), route("insta"));
+    expect((await fresh.json()).site).toMatchObject({ version: 3, supabaseUrl, keySaved: true });
+    // 키가 없는 행은 주소만 바꿔도 된다.
+    const { http: http2 } = setup();
+    await http2.put(put({ expectedVersion: 0, siteUrl: "https://hong-insta.vercel.app", supabaseUrl: null }), route("insta"));
+    const noKey = await http2.put(put({ expectedVersion: 1, siteUrl: "https://hong-insta.vercel.app", supabaseUrl: other }), route("insta"));
+    expect((await noKey.json()).site).toMatchObject({ version: 2, supabaseUrl: other, keySaved: false });
   });
 
   it("등록 거절: 잘못된 주소·형식·낡은 버전·키만 있고 Supabase 주소 없음·없는 키트", async () => {

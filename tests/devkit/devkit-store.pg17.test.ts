@@ -39,6 +39,10 @@ describe.runIf(appUrl && adminUrl)("배포키트 저장소 PG17", () => {
     expect((await store.open(A, "insta"))?.serviceKey).toBe(keyA);
     expect(await store.write(A, "insta", { siteUrl: "https://a.vercel.app", supabaseUrl: null, serviceKey: null }, 1)).toBe("stale");
     expect(await store.write(A, "insta", { siteUrl: "https://a.vercel.app", supabaseUrl: null }, 2)).toBe("invalid_input");
+    // 주소만 바꾸면 저장된 키를 새 주소용으로 다시 봉인하지 않는다. 행은 그대로.
+    expect(await store.write(A, "insta", { siteUrl: "https://a.vercel.app", supabaseUrl: "https://other5678.supabase.co" }, 2))
+      .toBe("key_needs_reentry");
+    expect(await store.open(A, "insta")).toMatchObject({ version: 2, supabaseUrl: "https://abcd1234.supabase.co", serviceKey: keyA });
   });
 
   it("버전·주인을 몰래 바꾼 행은 열지 못한다(AAD 묶음)", async () => {

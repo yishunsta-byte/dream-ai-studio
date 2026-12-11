@@ -140,6 +140,12 @@ const CLOUD_ONLY: Record<string, string[]> = {
   "../app/api/admin/style-dna/[id]/test-image/route.ts": ["GET", "POST"],
   "../app/api/admin/style-dna/engine-credentials/route.ts": ["GET", "PUT"],
   "../app/api/admin/style-dna/generation-credentials/route.ts": ["GET", "PUT"],
+  // DEVKIT-ADMIN: 배포키트 경로도 자체 관리자 검사를 쓴다(api-auth.test.ts와 tests/devkit/devkit-http.test.ts가 검증).
+  "../app/api/admin/devkit/sites/route.ts": ["GET"],
+  "../app/api/admin/devkit/sites/[kit]/route.ts": ["GET", "PUT"],
+  "../app/api/admin/devkit/sites/[kit]/check/route.ts": ["POST"],
+  "../app/api/admin/devkit/sites/[kit]/backup/route.ts": ["POST"],
+  "../app/api/admin/devkit/sites/[kit]/restore/route.ts": ["POST"],
   "../app/api/studio/reference-analysis/route.ts": ["POST"],
 };
 const legacyMethods = (path: string, loaded: Record<string, unknown>) => methods.filter((m) => typeof loaded[m] === "function" && !(CLOUD_ONLY[path] ?? []).includes(m));

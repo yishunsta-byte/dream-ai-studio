@@ -113,6 +113,7 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
         checked.data.expectedVersion);
       if (saved === "stale") return json({ code: "stale" }, 409);
       if (saved === "invalid_input") return json({ code: "key_needs_supabase_url" }, 400);
+      if (saved === "key_needs_reentry") return json({ code: "key_needs_reentry" }, 400);
       return json({ site: siteView(kit, saved) });
     })),
 
