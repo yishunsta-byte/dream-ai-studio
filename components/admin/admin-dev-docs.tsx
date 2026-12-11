@@ -331,7 +331,7 @@ export async function AdminDevDocs({ email, projects, access, tab, query, source
   }
   const title = tabs.find(([value]) => value === tab)?.[1];
   return <SessionBoundary account={email}><div className={admin.console}><div className={admin.workspace} data-admin-workspace>
-    <AdminHeader email={email} devDocs />
+    <AdminHeader email={email} page="dev-docs" />
     <main id="main-content" className="content"><ProtectedContent><div className={styles.page}>
       <h1>개발 문서 관리</h1>
       {projects.length > 1 && <form className={styles.row} action={`${devDocsPath}/${tab}`}>

@@ -80,12 +80,12 @@ describe("연결 inventory(정적)", () => {
     // 경계는 AdminHeader를 쓰는 화면이 둔다(관리 허브는 페이지가, 개발 문서는 자기 화면이). 각 화면은 헤더 바로 뒤 main 안을 ProtectedContent로 가린다.
     // 상단 관리 메뉴는 머리(ProtectedContent 밖)에 있으므로 같은 경계 상태로 hidden+inert가 되어야 한다.
     const header = read("components/admin/admin-header.tsx");
-    expect(header).toMatch(/<header className=\{styles\.hubHeader\}>[\s\S]*<AdminNavigation devDocs=\{devDocs\} \/>[\s\S]*<AccountMenu email=\{email\} showEmailOnMobile \/>[\s\S]*<\/header>/);
+    expect(header).toMatch(/<header className=\{styles\.hubHeader\}>[\s\S]*<AdminNavigation page=\{page\} \/>[\s\S]*<AccountMenu email=\{email\} showEmailOnMobile \/>[\s\S]*<\/header>/);
     expect(header).not.toMatch(/SessionBoundary|ProtectedContent|<main\b/);
     const headerUsers = Object.keys(import.meta.glob(["../app/**/*.tsx", "../components/**/*.tsx"]))
       .map((path) => path.replace("../", ""))
       .filter((path) => path !== "components/admin/admin-header.tsx" && /<AdminHeader\b/.test(read(path)));
-    expect(headerUsers.sort()).toEqual(["components/admin/admin-dev-docs.tsx", "components/admin/admin-hub.tsx"]);
+    expect(headerUsers.sort()).toEqual(["components/admin/admin-dev-docs.tsx", "components/admin/admin-devkit.tsx", "components/admin/admin-hub.tsx"]);
     expect(read("app/admin/page.tsx")).toMatch(/<SessionBoundary account=\{account\}>\s*<ShortsTabGuard \/>\s*<div className=\{styles\.console\}>\s*<AdminHub /);
     const hub = read("components/admin/admin-hub.tsx");
     expect(hub).toMatch(/<ProtectedContent>[^]*<ShortsAccount account=\{email\}><AdminPremierePrograms \/><\/ShortsAccount>/);
@@ -93,7 +93,7 @@ describe("연결 inventory(정적)", () => {
     // 개발 문서: 화면 함수의 단일 반환이 경계를 열고, 헤더 바로 뒤 main 안을 ProtectedContent로 가린다.
     const devDocs = read("components/admin/admin-dev-docs.tsx");
     expect(devDocs.match(/^ {2}return <SessionBoundary\b/gm)?.length).toBe(1);
-    expect(devDocs).toMatch(/return <SessionBoundary account=\{email\}><div className=\{admin\.console\}><div className=\{admin\.workspace\} data-admin-workspace>\s*<AdminHeader email=\{email\} devDocs \/>\s*<main id="main-content" className="content"><ProtectedContent>/);
+    expect(devDocs).toMatch(/return <SessionBoundary account=\{email\}><div className=\{admin\.console\}><div className=\{admin\.workspace\} data-admin-workspace>\s*<AdminHeader email=\{email\} page="dev-docs" \/>\s*<main id="main-content" className="content"><ProtectedContent>/);
     expect(read("components/admin/admin-dev-docs-page.tsx")).toMatch(/return <AdminDevDocs /);
     const nav = read("components/admin/admin-navigation.tsx");
     expect(nav).toContain("const session = useSessionBoundary();");
