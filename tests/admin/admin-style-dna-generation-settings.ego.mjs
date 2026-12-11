@@ -15,7 +15,9 @@ const out = globalThis.FIXTURE_OUTPUT_DIR ?? ".";
 assert.match(base ?? "", /^http:\/\/127\.0\.0\.1:\d+$/);
 const task = await taskSpace("Seedream generation key " + Date.now());
 const page = task.page("p1");
-const KEYS = ["SYNTHETIC_ONLY_BYTEPLUS_KEY_0001", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0002", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0003", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0004"];
+const KEYS = ["SYNTHETIC_ONLY_BYTEPLUS_KEY_0001", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0002", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0003", "SYNTHETIC_ONLY_BYTEPLUS_KEY_0004",
+  // 4~6: fal("키 ID:비밀값")·콜론 없는 fal 모양·Replicate 토큰(FRONT-FAL-REPLICATE-1212). 모두 합성 값.
+  "SYNTHETIC_FAL_ID_0001:SYNTHETIC_ONLY_FAL_SECRET_0001", "SYNTHETIC_ONLY_FAL_SECRET_NO_COLON_0002", "r8_SYNTHETIC_ONLY_REPLICATE_TOKEN_0001"];
 const CARD = `document.querySelector("[data-kind='generation'][data-provider='byteplus']")`;
 const settle = (ms = 150) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (fn, label, arg = null) => { for (let i = 0; i < 80; i++) { if (await page.evaluate(fn, arg).catch(() => false)) return; await settle(100); } throw new Error("timeout " + label); };
@@ -100,6 +102,8 @@ await page.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
       if (fault) return send(fault.body, fault.status);
       if (method === "GET") return send({ providers: Object.fromEntries(Object.entries(G.state).map(([name, value]) => [name, { ...value }])) });
       if (method === "PUT") {
+        // fal·replicate는 실제 서버처럼 칸이 없어도(미등록) 저장을 받고, 저장 뒤부터 GET에 칸이 실린다.
+        if (body && (body.provider === "fal" || body.provider === "replicate") && !(body.provider in G.state)) G.state[body.provider] = { configured: false, version: 0, updatedAt: null };
         if (!body || !(body.provider in G.state) || typeof body.apiKey !== "string" || Object.keys(body).sort().join() !== "apiKey,expectedVersion,provider") return send({ code: "invalid_input" }, 400);
         if (body.expectedVersion !== G.state[body.provider].version) return send({ code: "stale" }, 409);
         G.state[body.provider] = { configured: true, version: body.expectedVersion + 1, updatedAt: stamp() };
@@ -282,7 +286,8 @@ try {
     console.log("STEP 7 BFL 카드 " + width);
     // 서버가 bfl을 내지 않는 기본 응답에서는 BFL 카드가 없다(STEP 1~6 전부 이 상태).
     await open(`w=${width}`);
-    assert.equal(await page.evaluate(() => document.querySelectorAll("[data-kind='generation']").length), 1, "bfl 미응답: BytePlus 카드만");
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[data-kind='generation']")].map((node) => node.getAttribute("data-provider"))),
+      ["byteplus", "fal", "replicate"], "bfl 미응답: BFL 카드 없음(fal·Replicate 중계 카드는 칸이 없어도 그림)");
     await open(`bfl=1&w=${width}`);
     const BFL = `document.querySelector("[data-kind='generation'][data-provider='bfl']")`;
     const bflView = () => page.evaluate((BFL) => { const card = eval(BFL); return {
@@ -297,7 +302,7 @@ try {
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }; }, BFL);
     let b = await bflView();
-    assert.deepEqual(b.cards, ["byteplus", "bfl"]);
+    assert.deepEqual(b.cards, ["byteplus", "bfl", "fal", "replicate"]);
     assert.deepEqual([b.heading, b.docs, b.badge, b.byteplus], ["Black Forest Labs 생성 키", "https://docs.bfl.ai/", "등록 안 됨", "등록 안 됨"]);
     assert.deepEqual([b.key, b.note], ["BFL 대시보드에서 API 키 발급 ↗", true]);
     assert.equal(b.overflow, 0, "두 카드 가로 넘침 0");
@@ -341,7 +346,7 @@ try {
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }; }, OAI);
     let o = await oaiView();
-    assert.deepEqual(o.cards, ["byteplus", "bfl", "openai"]);
+    assert.deepEqual(o.cards, ["byteplus", "bfl", "openai", "fal", "replicate"]);
     assert.deepEqual([o.heading, o.docs, o.note, o.badge], ["OpenAI 생성 키", "OpenAI API 키 발급 ↗", true, "등록 안 됨"]);
     assert.equal(o.overflow, 0, "세 카드 가로 넘침 0");
     await page.evaluate(([OAI, value]) => {
@@ -361,6 +366,70 @@ try {
     assert.deepEqual(v.external, [], "외부 요청 0");
     await page.evaluate((OAI) => eval(OAI).scrollIntoView({ block: "start" }), OAI);
     await page.screenshot({ path: `${out}/generation-openai-${width}.png` }).catch((error) => console.log("SHOT-FAIL " + String(error.message).slice(0, 60)));
+
+    console.log("STEP 9 fal·Replicate 중계 키 카드 " + width);
+    // FRONT-FAL-REPLICATE-1212(서버 b2473806·970e01d6): 서버는 키가 등록된 계정에만 fal·replicate 칸을 싣는다. 칸이 없으면 '등록 안 됨' 카드.
+    await open(`w=${width}`);
+    const relayView = (provider, name) => page.evaluate(([provider, name]) => {
+      const card = document.querySelector(`[data-kind='generation'][data-provider='${provider}']`); return {
+        heading: card.querySelector("h4")?.textContent ?? null,
+        links: [...card.querySelectorAll("[data-provider-heading] a")].map((a) => [a.getAttribute("href"), a.textContent, a.getAttribute("target")]),
+        note: [...card.querySelectorAll("[data-provider-heading] p")].map((node) => node.textContent).join(" | "),
+        badge: card.querySelector(`[aria-label='${name} 등록 상태']`)?.textContent ?? null,
+        notice: card.querySelector("[role=status][tabindex='-1']")?.textContent ?? null,
+        error: card.querySelector("[id$='-key-error']")?.textContent ?? null,
+        model: card.querySelector("form [data-form-part='models'] p")?.textContent ?? null,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }; }, [provider, name]);
+    const relayType = (provider, value) => page.evaluate(([provider, value]) => {
+      const input = document.querySelector(`[data-kind='generation'][data-provider='${provider}'] input[type=password]`);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value").set.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }, [provider, value]);
+    const relaySubmit = (provider) => mark(`document.querySelector("[data-kind='generation'][data-provider='${provider}'] form button[type=submit]")`);
+    let f = await relayView("fal", "fal.ai");
+    assert.deepEqual([f.heading, f.badge, f.notice], ["fal.ai 생성 키", "등록 안 됨", ""]);
+    assert.deepEqual(f.links, [["https://fal.ai/docs/model-apis/authentication", "fal.ai 키 공식 문서 ↗", "_blank"], ["https://fal.ai/dashboard/keys", "fal.ai 대시보드에서 API 키 발급 ↗", "_blank"]]);
+    assert.match(f.note, /'키 ID:비밀값' 한 줄.*Seedream 5\.5와 FLUX\.2 pro를 모두/);
+    assert.match(f.model ?? "", /^Seedream 5\.5\(ByteDance\) · FLUX\.2 pro\(Black Forest Labs\) 중계 · 1024×1024 고정이에요/);
+    let r = await relayView("replicate", "Replicate");
+    assert.deepEqual([r.heading, r.badge], ["Replicate 생성 키", "등록 안 됨"]);
+    assert.deepEqual(r.links, [["https://replicate.com/docs/topics/security/api-tokens", "Replicate API 토큰 공식 문서 ↗", "_blank"], ["https://replicate.com/account/api-tokens", "Replicate API 토큰 발급 ↗", "_blank"]]);
+    assert.match(r.note, /r8_로 시작하는.*FLUX\.2 pro만.*Seedream 5\.5는 fal로만/);
+    assert.equal(f.overflow, 0, "중계 카드 가로 넘침 0");
+    // 콜론 없는 fal 키: 화면이 막고 보내지 않는다(서버 styleDnaFalKey와 같은 판정)
+    await relayType("fal", KEYS[5]);
+    await relaySubmit("fal");
+    f = await relayView("fal", "fal.ai");
+    assert.equal(f.error, "fal 키는 '키 ID:비밀값' 한 줄이에요. 콜론 하나를 사이에 두고 공백 없이 그대로 붙여 넣어 주세요.");
+    assert.equal((await gen()).filter((row) => row.method === "PUT").length, 0, "형식 오류는 보내지 않음");
+    // fal 키 저장 → 등록됨·버전 1, 다른 카드에 번지지 않음
+    await relayType("fal", KEYS[4]);
+    await relaySubmit("fal");
+    await until(() => /등록됨/.test(document.querySelector("[aria-label='fal.ai 등록 상태']").textContent), "fal registered");
+    f = await relayView("fal", "fal.ai");
+    assert.equal(f.badge, "등록됨 · 버전 1");
+    assert.equal(f.notice, "fal.ai 키를 저장했어요(등록 버전 1). 이미지 분석기를 다시 열면 결과 테스트에 Seedream 5.5·FLUX.2 pro(fal 중계)가 나타나요.");
+    // Replicate: 동시 갱신 409 → 다시 읽은 응답에 replicate 칸이 없어도 '등록 안 됨'으로 복구 → 다시 저장
+    await page.evaluate(() => { window.__gen.faults.push({ status: 409, body: { code: "stale" } }); });
+    await relayType("replicate", KEYS[6]);
+    await relaySubmit("replicate");
+    await until(() => /다른 곳에서 키를 바꿨어요/.test(document.querySelector("[data-kind='generation'][data-provider='replicate']").textContent), "replicate stale");
+    r = await relayView("replicate", "Replicate");
+    assert.deepEqual([r.badge, r.notice], ["등록 안 됨", "다른 곳에서 키를 바꿨어요. 최신 등록 상태를 불러왔으니 확인한 뒤 다시 입력해 주세요."]);
+    await relayType("replicate", KEYS[6]);
+    await relaySubmit("replicate");
+    await until(() => /등록됨/.test(document.querySelector("[aria-label='Replicate 등록 상태']").textContent), "replicate registered");
+    r = await relayView("replicate", "Replicate");
+    assert.equal(r.notice, "Replicate 키를 저장했어요(등록 버전 1). 이미지 분석기를 다시 열면 결과 테스트에 FLUX.2 pro(Replicate 중계)가 나타나요.");
+    assert.deepEqual([(await relayView("fal", "fal.ai")).badge, (await view()).badge], ["등록됨 · 버전 1", "등록 안 됨"], "Replicate 저장이 다른 카드에 번지지 않음");
+    const relayPuts = (await gen()).filter((row) => row.method === "PUT");
+    assert.deepEqual(relayPuts.map((row) => [row.body.provider, row.body.expectedVersion, row.status]), [["fal", 0, 200], ["replicate", 0, 409], ["replicate", 0, 200]]);
+    v = await view();
+    assert.deepEqual(v.leak, [], "fal·Replicate 합성 키 흔적 없음");
+    assert.deepEqual(v.external, [], "외부 요청 0");
+    await page.evaluate(() => document.querySelector("[data-kind='generation'][data-provider='fal']").scrollIntoView({ block: "start" }));
+    await page.screenshot({ path: `${out}/generation-relay-${width}.png` }).catch((error) => console.log("SHOT-FAIL " + String(error.message).slice(0, 60)));
 
     results.push({ width, overflow: 0, external: 0, putBodies: (await gen()).length });
   }

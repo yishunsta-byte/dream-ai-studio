@@ -91,6 +91,7 @@ describe("F2 요청 본문", () => {
 
 describe("F3 생성 키 카드", () => {
   it("OpenAI 생성 키 카드가 공급자 목록에 있다", () => {
-    expect(styleDnaGenerationCardProviders).toEqual(["byteplus", "bfl", "openai"]);
+    // fal·Replicate 중계 카드(BACKEND-FAL-REPLICATE-1210)가 뒤에 붙었다. OpenAI 카드는 그대로 셋째.
+    expect(styleDnaGenerationCardProviders).toEqual(["byteplus", "bfl", "openai", "fal", "replicate"]);
   });
 });

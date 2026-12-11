@@ -3,11 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { AdminPlatformIntegrations } from "@/components/admin/admin-platform-integrations";
 import {
-  generationInvalidKeyNotice, generationKeyFormatHint, generationKeyPasteHint, generationSaveNotices,
+  generationInvalidKeyNotice, generationKeyFormatHint, generationKeyFormatHintFor, generationKeyPasteHint, generationSaveNotices,
 } from "@/components/admin/admin-style-dna-generation-settings";
 import { credentialKey } from "@/lib/reference-analysis/analysis-credential-contract";
 import {
-  acceptsGenerationKey, readStyleDnaGenerationSettings, saveStyleDnaGenerationSetting, styleDnaGenerationCredentialPath, styleDnaGenerationKeyLimits,
+  acceptsGenerationKey, acceptsGenerationKeyFor, generationKeyCharactersFor, readStyleDnaGenerationSettings, saveStyleDnaGenerationSetting, styleDnaGenerationCredentialPath, styleDnaGenerationKeyLimits,
 } from "@/components/admin/style-dna-generation-credentials-client";
 
 // P2-02-STYLE-DNA-SEEDREAM-CREDENTIAL-UI: 생성 키(BytePlus) 등록 화면의 요청 계약. 서버는 합성 응답(대역)이고 키는 합성 값만 쓴다.
@@ -169,4 +169,58 @@ describe("image generation key registration", () => {
 
 
 
+});
+
+// FRONT-FAL-REPLICATE-1212: fal·Replicate 중계 키 카드(서버 b2473806·970e01d6 계약). 키는 합성 값만 쓰고 실제 공급자 호출 0.
+describe("fal·Replicate 중계 키 카드", () => {
+  const fal = "synthetic-fal-id-01:synthetic_fal_secret_0001";
+  const replicate = "r8_SYNTHETIC_replicate_token_000000000001";
+
+  it("칸이 없는 응답(옛 계정)과 칸이 있는 응답을 모두 읽고, 중계 칸의 비밀·추가 필드는 거절한다", async () => {
+    stub(200, { providers: { byteplus } });
+    expect(await readStyleDnaGenerationSettings(signal)).toEqual({ kind: "ok", value: { providers: { byteplus } } });
+    const both = { providers: { byteplus, bfl: empty, openai: empty, fal: byteplus, replicate: { ...byteplus, version: 1 } } };
+    stub(200, both);
+    expect(await readStyleDnaGenerationSettings(signal)).toEqual({ kind: "ok", value: both });
+    for (const bad of [{ providers: { byteplus, fal: { ...byteplus, apiKey: fal } } }, { providers: { byteplus, replicate: { ...byteplus, route: "replicate" } } }]) {
+      stub(200, bad);
+      expect(await readStyleDnaGenerationSettings(signal)).toEqual({ kind: "failed" });
+    }
+  });
+
+  it("fal 키만 콜론 하나를 받고, Replicate 토큰은 공통 규칙을 쓴다(서버 PUT과 같은 판정)", () => {
+    expect(acceptsGenerationKeyFor("fal", fal)).toBe(true);
+    for (const bad of ["synthetic_fal_secret_0001_only", "a:b:synthetic_fal_secret", `${fal} `, `:${fal}`, `${fal}:`, "synthetic-fal-id-01: secret_0001"])
+      expect(acceptsGenerationKeyFor("fal", bad)).toBe(false);
+    expect(acceptsGenerationKeyFor("replicate", replicate)).toBe(true);
+    expect(acceptsGenerationKeyFor("replicate", fal)).toBe(false);
+    expect(acceptsGenerationKeyFor("byteplus", fal)).toBe(false);
+    expect(generationKeyCharactersFor("fal")(fal)).toBe(true);
+    expect(generationKeyCharactersFor("replicate")(fal)).toBe(false);
+    expect(generationKeyCharactersFor("fal")(`${fal}\n`)).toBe(false);
+  });
+
+  it("fal 형식 안내는 '키 ID:비밀값'을 알려 주고, 다른 공급자는 공통 안내를 쓴다", () => {
+    expect(generationKeyFormatHintFor("fal")).toContain("키 ID:비밀값");
+    expect(generationKeyFormatHintFor("replicate")).toBe(generationKeyFormatHint);
+    expect(generationInvalidKeyNotice("fal")).toContain("fal.ai에서 발급한 키");
+    expect(generationInvalidKeyNotice("replicate")).toContain("Replicate에서 발급한 키");
+  });
+
+  it("PUT은 fal 공급자와 새 키를 한 번만 보낸다", async () => {
+    const fetch = stub(200, { provider: "fal", setting: { ...byteplus, version: 1 } });
+    expect((await saveStyleDnaGenerationSetting({ provider: "fal", expectedVersion: 0, apiKey: fal }, signal)).kind).toBe("ok");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ provider: "fal", expectedVersion: 0, apiKey: fal });
+  });
+
+  it("불러오는 동안에도 fal·Replicate 카드를 그리고, 공식 발급 주소만 싣는다", () => {
+    const html = renderToStaticMarkup(createElement(AdminPlatformIntegrations));
+    expect(html).toContain('data-provider="fal"');
+    expect(html).toContain('data-provider="replicate"');
+    expect(html).toContain("fal.ai 생성 키");
+    expect(html).toContain("Replicate 생성 키");
+    expect(html).toContain('href="https://fal.ai/dashboard/keys"');
+    expect(html).toContain('href="https://replicate.com/account/api-tokens"');
+  });
 });

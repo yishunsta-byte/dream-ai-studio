@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  acceptsStyleDnaGenerationKey, styleDnaGenerationCredentialPath, styleDnaGenerationKeyCharacters, styleDnaGenerationKeyLimits, styleDnaGenerationProvider,
+  acceptsStyleDnaGenerationKey, acceptsStyleDnaGenerationKeyFor, styleDnaGenerationKeyCharactersFor, styleDnaGenerationCredentialPath, styleDnaGenerationKeyCharacters, styleDnaGenerationKeyLimits, styleDnaGenerationProvider,
   type StyleDnaGenerationCredentialWrite,
 } from "@/lib/reference-analysis/style-dna-generation-credential-contract";
 
@@ -12,17 +12,22 @@ import {
 // FLUX.2 pro(BFL) 준비(P2-02-STYLE-DNA-FLUX2-CREDENTIAL-PREFLIGHT): 화면은 서버 계약보다 먼저 bfl 칸을 "있으면 받는" 선택 항목으로 읽는다.
 // 서버가 bfl을 아직 내지 않으면 BytePlus 카드만, 내기 시작하면 BFL 카드도 그린다(어느 순서로 배포돼도 기존 카드가 깨지지 않음).
 // GPT Image 2.6(P2-02-STYLE-DNA-GPT-IMAGE-UI F3, 서버 4ba5eecc): openai 생성 키도 같은 방식의 선택 항목이다. 분석 엔진 openai 키와 다른 표·다른 버전이다.
+// fal·Replicate 중계(BACKEND-FAL-REPLICATE-1210 1단계 b2473806): 서버는 키가 등록된 계정에만 fal·replicate 칸을 싣는다(옛 화면 보호).
+// 그래서 이 화면은 두 칸을 "있으면 받는" 선택 항목으로 읽고, 칸이 없으면 '등록 안 됨'으로 본다. 키 검사는 공급자별(fal만 "키 ID:비밀값").
 export { styleDnaGenerationCredentialPath, styleDnaGenerationKeyCharacters, styleDnaGenerationKeyLimits };
 export const styleDnaGenerationProviders = styleDnaGenerationProvider.options;
-export const styleDnaGenerationCardProviders = ["byteplus", "bfl", "openai"] as const;
+export const styleDnaGenerationCardProviders = ["byteplus", "bfl", "openai", "fal", "replicate"] as const;
 export type StyleDnaGenerationProvider = typeof styleDnaGenerationCardProviders[number];
+/** 응답에 칸이 없어도 카드를 그리는 중계 공급자(칸이 없으면 미등록). */
+export const styleDnaRelayCardProviders = ["fal", "replicate"] as const satisfies readonly StyleDnaGenerationProvider[];
 
 const stored = z.strictObject({
   configured: z.literal(true), version: z.int().min(1).max(2_147_483_647), updatedAt: z.iso.datetime({ offset: true }),
 });
 const empty = z.strictObject({ configured: z.literal(false), version: z.literal(0), updatedAt: z.null() });
 const setting = z.discriminatedUnion("configured", [stored, empty]);
-const settings = z.strictObject({ providers: z.strictObject({ byteplus: setting, bfl: setting.optional(), openai: setting.optional() }) });
+const settings = z.strictObject({ providers: z.strictObject({ byteplus: setting, bfl: setting.optional(), openai: setting.optional(),
+  fal: setting.optional(), replicate: setting.optional() }) });
 const saved = z.strictObject({ provider: z.enum(styleDnaGenerationCardProviders), setting: stored });
 
 export type StyleDnaGenerationSetting = z.infer<typeof setting>;
@@ -34,6 +39,10 @@ type Outcome<T> = { kind: "ok"; value: T } | { kind: RequestIssue };
 
 // 서버 PUT과 같은 판정(다듬거나 자르지 않고 입력 그대로 검사한다).
 export const acceptsGenerationKey = acceptsStyleDnaGenerationKey;
+/** 공급자별 판정(서버 PUT의 styleDnaGenerationKeyFor와 같은 규칙). */
+export const acceptsGenerationKeyFor = acceptsStyleDnaGenerationKeyFor;
+/** 붙여 넣는 원문 글자 검사(공급자별, fal은 콜론을 더 받는다). */
+export const generationKeyCharactersFor = styleDnaGenerationKeyCharactersFor;
 
 async function read<T>(schema: z.ZodType<T>, init: RequestInit): Promise<Outcome<T>> {
   try {

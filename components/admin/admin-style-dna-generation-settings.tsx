@@ -4,9 +4,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } f
 import { Button, Card } from "@/components/ui/primitives";
 import { adminLoginPath } from "@/lib/auth/config";
 import { styleDnaGeneratedModels, styleDnaUsageGeneratedModels } from "@/lib/reference-analysis/style-dna-contract";
+import { unconfiguredGenerationCredential } from "@/lib/reference-analysis/style-dna-generation-credential-contract";
 import {
-  acceptsGenerationKey, readStyleDnaGenerationSettings, saveStyleDnaGenerationSetting, styleDnaGenerationKeyCharacters,
-  type StyleDnaGenerationProvider, type StyleDnaGenerationSetting,
+  acceptsGenerationKeyFor, generationKeyCharactersFor, readStyleDnaGenerationSettings, saveStyleDnaGenerationSetting,
+  styleDnaGenerationCardProviders, styleDnaRelayCardProviders, type StyleDnaGenerationProvider, type StyleDnaGenerationSetting,
 } from "./style-dna-generation-credentials-client";
 import styles from "./admin-gemini-settings.module.css";
 import { AdminProviderForm } from "./admin-provider-form";
@@ -35,16 +36,38 @@ const info = {
   openai: { name: gptImage.providerLabel, model: `${gptImage.label}(${gptImage.vendor}) · ${gptImage.modelId}`, size: gptImage.size.replace("x", "×"),
     docs: "https://platform.openai.com/api-keys", docsLabel: "OpenAI API 키 발급", modelName: `${gptImage.label} · sunburst`, usage: "이미지 분석기 결과 테스트의 GPT Image 2.6 시험 이미지 생성",
     issuer: "OpenAI", note: "분석 엔진 OpenAI 키와 따로 등록·버전 관리돼요. 같은 키 값을 넣어도 돼요." },
+  // fal.ai 중계(BACKEND-FAL-REPLICATE-1210): 키 하나로 Seedream 5.5·FLUX.2 pro를 함께 부른다. 크기는 서버 falOutput(1024×1024)과 같다.
+  // 키 발급·문서 주소는 fal 공식 문서(fal.ai/docs/model-apis/authentication, 2026-12-12 열람): "Navigate to fal.ai/dashboard/keys", "Create Key".
+  // "키 ID:비밀값" 모양은 서버 계약(styleDnaFalKey) 규칙이다.
+  fal: { name: "fal.ai", model: `${seedream.label}(${seedream.vendor}) · ${flux.label}(${flux.vendor}) 중계`, size: "1024×1024",
+    docs: "https://fal.ai/docs/model-apis/authentication", docsLabel: "fal.ai 키", modelName: `${seedream.label}·${flux.label}(fal 중계)`,
+    usage: "이미지 분석기 결과 테스트의 Seedream 5.5·FLUX.2 pro 시험 이미지 생성(fal 중계)", issuer: "fal.ai",
+    keyUrl: "https://fal.ai/dashboard/keys", keyLabel: "fal.ai 대시보드에서 API 키 발급",
+    note: "fal 대시보드에서 만든 키를 '키 ID:비밀값' 한 줄 그대로 넣어 주세요. 키 하나로 Seedream 5.5와 FLUX.2 pro를 모두 불러요." },
+  // Replicate 중계: FLUX.2 pro만(Replicate에 Seedream 5.5 없음, 주인님 결정 2026-12-10). 크기는 서버 replicateOutput(1024×1024)과 같다.
+  // 주소·접두는 Replicate 공식 문서(replicate.com/docs/topics/security/api-tokens, 2026-12-12 열람): r8_로 시작, replicate.com/account/api-tokens에서 발급.
+  replicate: { name: "Replicate", model: `${flux.label}(${flux.vendor}) 중계 · black-forest-labs/flux-2-pro`, size: "1024×1024",
+    docs: "https://replicate.com/docs/topics/security/api-tokens", docsLabel: "Replicate API 토큰", modelName: `${flux.label}(Replicate 중계)`,
+    usage: "이미지 분석기 결과 테스트의 FLUX.2 pro 시험 이미지 생성(Replicate 중계)", issuer: "Replicate",
+    keyUrl: "https://replicate.com/account/api-tokens", keyLabel: "Replicate API 토큰 발급",
+    note: "r8_로 시작하는 Replicate API 토큰을 넣어 주세요. Replicate로는 FLUX.2 pro만 만들어요(Seedream 5.5는 fal로만)." },
 } as const satisfies Record<StyleDnaGenerationProvider, unknown>;
 // 서버가 등록 상태를 알려 준 공급자만 카드로 그린다(BytePlus는 늘, BFL·OpenAI는 응답에 있을 때만).
+// fal·Replicate는 서버가 키 등록 계정에만 칸을 실으므로(옛 화면 보호) 칸이 없어도 카드를 그리고 '등록 안 됨'으로 본다.
+const relay = (provider: StyleDnaGenerationProvider) => (styleDnaRelayCardProviders as readonly StyleDnaGenerationProvider[]).includes(provider);
 const shown = (value?: { providers: Partial<Record<StyleDnaGenerationProvider, unknown>> }) =>
-  (["byteplus", "bfl", "openai"] as const).filter(provider => provider === "byteplus" || value?.providers[provider] !== undefined);
+  styleDnaGenerationCardProviders.filter(provider => provider === "byteplus" || relay(provider) || value?.providers[provider] !== undefined);
+const settingOf = (providers: Partial<Record<StyleDnaGenerationProvider, StyleDnaGenerationSetting>>, provider: StyleDnaGenerationProvider) =>
+  providers[provider] ?? (relay(provider) ? unconfiguredGenerationCredential as StyleDnaGenerationSetting : undefined);
 const loginLink = adminLoginPath({ next: "/admin/integrations" });
 type ReadState = { kind: "loading" } | Awaited<ReturnType<typeof readStyleDnaGenerationSettings>>;
 // 저장 실패 안내(배정 2, msg_938d6ae503bb). 등록 API는 서버에서 키 형식만 확인하고 저장한다(BytePlus에 보내 확인하지 않음).
 // 그래서 422는 형식 재확인으로만 안내하고, 결과가 불명확한 504는 다시 저장하기 전에 등록 상태를 GET으로 확인하게 한다.
 // 화면 판정 안내(서버 422와 같은 공통 규칙). 칸 길이를 묶지 않아 붙여 넣은 긴 키가 잘린 채 저장되지 않는다(초과는 이 안내로 거절).
 export const generationKeyFormatHint = "API 키의 형식을 확인해 주세요.";
+/** fal 키는 콜론 하나로 나뉜 "키 ID:비밀값"이라 형식 안내를 따로 둔다. */
+export const generationKeyFormatHintFor = (provider: StyleDnaGenerationProvider) => provider === "fal"
+  ? "fal 키는 '키 ID:비밀값' 한 줄이에요. 콜론 하나를 사이에 두고 공백 없이 그대로 붙여 넣어 주세요." : generationKeyFormatHint;
 export const generationKeyPasteHint = "붙여 넣은 값에 공백·줄바꿈·쉼표처럼 키에 쓰지 않는 글자가 있어 넣지 않았어요. 키만 다시 복사해 붙여 넣어 주세요.";
 export const generationInvalidKeyNotice = (provider: StyleDnaGenerationProvider) =>
   `서버가 API 키 형식을 받아들이지 않았어요. ${info[provider].issuer}에서 발급한 키를 앞뒤 공백 없이 그대로 붙여 넣었는지 확인해 주세요.`;
@@ -117,7 +140,7 @@ function GenerationCard({ provider, initial, onDenied }: {
     if (signal.aborted) return;
     if (result.kind === "login" || result.kind === "forbidden") return onDenied(result.kind);
     // 다시 읽었는데 이 공급자 칸이 사라졌으면(서버가 BFL 연결을 되돌림) 불러오기 실패로 다룬다.
-    const next = result.kind === "ok" ? result.value.providers[provider] : undefined;
+    const next = result.kind === "ok" ? settingOf(result.value.providers, provider) : undefined;
     if (result.kind === "ok" && next) {
       apply(next);
       notify(conflict ? "warning" : "success", conflict
@@ -153,7 +176,7 @@ function GenerationCard({ provider, initial, onDenied }: {
     }
     // 서버와 같은 공통 판정: 다듬거나 잘라서 보내지 않는다(앞뒤 공백·줄바꿈이 섞이면 그대로 거절).
     const apiKey = keyField.current?.value ?? "";
-    const issue = !apiKey ? "API 키를 입력해 주세요." : !acceptsGenerationKey(apiKey) ? generationKeyFormatHint : undefined;
+    const issue = !apiKey ? "API 키를 입력해 주세요." : !acceptsGenerationKeyFor(provider, apiKey) ? generationKeyFormatHintFor(provider) : undefined;
     setError(issue);
     if (issue) {
       focus.current = "key";
@@ -208,7 +231,7 @@ function GenerationCard({ provider, initial, onDenied }: {
               onChange={() => { if (error) setError(undefined); }}
               onPaste={event => {
                 // 한 줄 칸은 붙여 넣은 줄바꿈을 브라우저가 지워 두 줄이 한 키로 합쳐진다. 원문에 키 밖 글자가 있으면 넣지 않는다.
-                if (styleDnaGenerationKeyCharacters(event.clipboardData.getData("text/plain"))) return;
+                if (generationKeyCharactersFor(provider)(event.clipboardData.getData("text/plain"))) return;
                 event.preventDefault();
                 setError(generationKeyPasteHint);
               }} />
@@ -244,7 +267,7 @@ export function StyleDnaGenerationSettingsCards() {
     return () => controller.abort();
   }, [attempt]);
   return shown(read.kind === "ok" ? read.value : undefined).map(provider => read.kind === "ok"
-    ? <GenerationCard key={provider} provider={provider} initial={read.value.providers[provider]!} onDenied={kind => setRead({ kind })} />
+    ? <GenerationCard key={provider} provider={provider} initial={settingOf(read.value.providers, provider)!} onDenied={kind => setRead({ kind })} />
     : <Card className={styles.card} key={provider} data-provider={provider} data-kind="generation">
       <GenerationHeader provider={provider} />
       {read.kind === "loading" ? <p role="status">등록 상태를 불러오고 있어요.</p>
