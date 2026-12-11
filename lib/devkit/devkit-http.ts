@@ -90,7 +90,11 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
 
     get: (_request: Request, route: Route) => access.withAdmin(owner => withKit(route, async (kit, store) => {
       const { site: saved, backups } = await store.detail(owner, kit, 10);
-      const view: DevkitBackupView[] = backups.map(({ storagePath: _path, ...b }) => b);
+      // 응답 칸은 이름으로 골라 담는다(저장 경로 등 새 칸이 생겨도 밖으로 나가지 않게).
+      const view: DevkitBackupView[] = backups.map(b => ({
+        id: b.id, createdAt: b.createdAt, kitVersion: b.kitVersion, sha256: b.sha256, sizeBytes: b.sizeBytes,
+        tableCounts: b.tableCounts,
+      }));
       return json({ site: siteView(kit, saved), backups: view });
     })),
 

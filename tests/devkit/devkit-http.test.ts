@@ -19,13 +19,18 @@ function memoryStore() {
   const sites = new Map<DevkitKit, DevkitSiteMeta & { serviceKey: string | null }>();
   const backups: (DevkitBackupMeta & { kit: DevkitKit })[] = [];
   const calls = { open: 0 };
-  const strip = ({ serviceKey: _k, ...m }: DevkitSiteMeta & { serviceKey: string | null }): DevkitSiteMeta => m;
+  const omit = <T extends object, K extends keyof T>(o: T, key: K): Omit<T, K> => {
+    const copy = { ...o };
+    delete copy[key];
+    return copy;
+  };
+  const strip = (m: DevkitSiteMeta & { serviceKey: string | null }): DevkitSiteMeta => omit(m, "serviceKey");
   const store: DevkitSiteStore = {
     list: async () => Object.fromEntries([...sites].map(([k, v]) => [k, strip(v)])),
-    backups: async (_o, kit, limit) => backups.filter(b => b.kit === kit).slice(-limit).reverse().map(({ kit: _kit, ...b }) => b),
+    backups: async (_o, kit, limit) => backups.filter(b => b.kit === kit).slice(-limit).reverse().map(b => omit(b, "kit")),
     detail: async (_o, kit, limit) => {
       const s = sites.get(kit);
-      return { site: s && strip(s), backups: backups.filter(b => b.kit === kit).slice(-limit).reverse().map(({ kit: _kit, ...b }) => b) };
+      return { site: s && strip(s), backups: backups.filter(b => b.kit === kit).slice(-limit).reverse().map(b => omit(b, "kit")) };
     },
     findBackup: async (_o, kit, sha) => backups.find(b => b.kit === kit && b.sha256 === sha),
     open: async (_o, kit) => { calls.open++; const s = sites.get(kit); return s && { ...s }; },
