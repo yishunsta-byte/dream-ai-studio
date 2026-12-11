@@ -162,7 +162,7 @@ function DevkitCard({ site, onSite }: { site: DevkitSite; onSite: (site: DevkitS
   const state = summary(site);
   const locked = busy !== undefined;
   const canBackup = site.configured && site.keySaved && !!site.kitVersion;
-  const blockedReason = !site.kitVersion ? "아직 배포판이 없는 키트예요." : !site.configured ? "먼저 사이트를 등록해 주세요."
+  const blockedReason = !site.configured ? "먼저 사이트를 등록해 주세요."
     : !site.keySaved ? "키트 DB 관리자 키를 등록하면 백업·복원할 수 있어요." : undefined;
   return <li className={styles.card} aria-labelledby={`${id}-title`} aria-busy={locked || undefined}>
     <div className={styles.cardHead}>
@@ -179,12 +179,12 @@ function DevkitCard({ site, onSite }: { site: DevkitSite; onSite: (site: DevkitS
     </dl>
     <p className={styles.message} data-tone={message?.tone} role="status" aria-live="polite">{message?.text}</p>
     {site.kitVersion && <SiteForm key={site.version} site={site} locked={locked} run={run} fail={fail} say={say} onSite={onSite} />}
-    <div className={styles.actions}>
+    {!site.kitVersion ? <p className={styles.note}>아직 배포판이 없는 키트예요. 배포판이 나오면 여기서 등록할 수 있어요.</p> : <div className={styles.actions}>
       <Button variant="secondary" size="sm" disabled={locked || !site.configured} loading={busy === "check"} loadingLabel="확인 중" onClick={check}>연결 확인</Button>
       <Button variant="secondary" size="sm" disabled={locked || !canBackup} loading={busy === "backup"} loadingLabel="백업 중"
         disabledReason={!canBackup ? blockedReason : undefined} focusableWhenBlocked onClick={backup}>백업 내려받기</Button>
       <Button variant="ghost" size="sm" disabled={locked || !site.configured} loading={busy === "history"} loadingLabel="불러오는 중" onClick={loadBackups}>백업 기록 보기</Button>
-    </div>
+    </div>}
     {backups && <Backups backups={backups} />}
     {canBackup && <details className={styles.edit}>
       <summary>백업 파일로 복원</summary>
