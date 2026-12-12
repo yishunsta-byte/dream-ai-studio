@@ -16,6 +16,8 @@ export function AdminLocalNotice() {
     <div className={styles.panel}>
       <p className={styles.note}>이 PC에서 작업하려면 작업실을 쓰세요.</p>
       <p><Link className={admin.link} href="/studio">작업실로 가기 →</Link></p>
+      {/* T-255-F1: 공개 홈은 항상 새 문서로 연다(앱 안 이력 복원 없음, 철회 즉시 반영). */}
+      {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- 의도한 전체 문서 이동 */}
       <p><a className={admin.link} href="/">공개 메인으로</a></p>
     </div>
   </main>;
