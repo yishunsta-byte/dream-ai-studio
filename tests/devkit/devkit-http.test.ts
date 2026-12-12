@@ -18,7 +18,11 @@ const at = new Date("2026-12-10T09:00:00.000Z");
 function memoryStore() {
   const sites = new Map<DevkitKit, DevkitSiteMeta & { serviceKey: string | null }>();
   const backups: (DevkitBackupMeta & { kit: DevkitKit })[] = [];
-  const calls = { open: 0 };
+  const calls = { open: 0, renew: 0 };
+  // 임대(0009) 흉내: 계정 하나라 키트별 한 행. clock.ms로 DB 시계를 움직이고, renewFailAfter로 연장 실패를 만든다.
+  const clock = { ms: 0 };
+  const lease = new Map<DevkitKit, { token: string; op: "backup" | "restore"; until: number }>();
+  const faults = { acquireThrows: false, renewFailAfter: Infinity };
   const omit = <T extends object, K extends keyof T>(o: T, key: K): Omit<T, K> => {
     const copy = { ...o };
     delete copy[key];
@@ -59,8 +63,27 @@ function memoryStore() {
       backups.push({ ...b, kit, createdAt: at.toISOString() });
       return true;
     },
+    acquireLease: async (_o, kit, op, token, ttl) => {
+      if (faults.acquireThrows) throw new Error("store down");
+      if (!sites.has(kit)) return "not_registered";
+      const held = lease.get(kit);
+      if (held && held.until > clock.ms) return { busy: { op: held.op, retryAfter: Math.max(1, Math.ceil((held.until - clock.ms) / 1000)) } };
+      lease.set(kit, { token, op, until: clock.ms + ttl * 1000 });
+      return "acquired";
+    },
+    renewLease: async (_o, kit, token, ttl) => {
+      calls.renew++;
+      const held = lease.get(kit);
+      if (calls.renew > faults.renewFailAfter || held?.token !== token || held.until <= clock.ms) return false;
+      held.until = clock.ms + ttl * 1000;
+      return true;
+    },
+    releaseLease: async (_o, kit, token) => {
+      const held = lease.get(kit);
+      if (held?.token === token && held.until > clock.ms) held.until = clock.ms;
+    },
   };
-  return { store, sites, backups, calls };
+  return { store, sites, backups, calls, clock, lease, faults };
 }
 
 type Row = Record<string, unknown>;
@@ -286,6 +309,77 @@ describe("배포키트 관리자 API", () => {
     await register(http);
     const [a, b] = await Promise.all([http.backup(post("/x"), route("insta")), http.backup(post("/x"), route("insta"))]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
+  });
+
+  it("서버 인스턴스 둘이 같은 저장소를 쓰면 같은 키트 백업은 하나만 돌고, 다른 쪽은 남은 시간과 함께 바쁨", async () => {
+    const { mem, kit, http } = setup();
+    await register(http);
+    const other = createDevkitHttp({ authenticate: async () => actor, env: { DREAM_SITE_URL: site }, store: () => mem.store,
+      send: kit.send, now: () => at });
+    const [a, b] = await Promise.all([http.backup(post("/x"), route("insta")), other.backup(post("/x"), route("insta"))]);
+    const loser = a.status === 409 ? a : b;
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    expect(await loser.json()).toEqual({ code: "busy", op: "backup", retryAfter: 60 });
+    // 끝난 임대는 풀려서 다음 실행이 바로 된다.
+    expect((await other.backup(post("/x"), route("insta"))).status).toBe(200);
+  });
+
+  it("죽은 서버의 임대는 60초 뒤 만료되어 다른 서버가 이어받는다", async () => {
+    const { mem, http } = setup();
+    await register(http);
+    mem.lease.set("insta", { token: "dead-instance", op: "restore", until: mem.clock.ms + 60_000 });
+    expect(await (await http.backup(post("/x"), route("insta"))).json()).toEqual({ code: "busy", op: "restore", retryAfter: 60 });
+    mem.clock.ms += 60_000;
+    expect((await http.backup(post("/x"), route("insta"))).status).toBe(200);
+  });
+
+  it("백업 중 임대를 잃으면 묶음·기록을 남기지 않고 lease_lost", async () => {
+    const { mem, http } = setup();
+    await register(http);
+    mem.faults.renewFailAfter = 1;
+    const r = await http.backup(post("/x"), route("insta"));
+    expect([r.status, await r.json()]).toEqual([409, { code: "lease_lost" }]);
+    expect(mem.backups).toHaveLength(0);
+  });
+
+  it("복원 중 임대를 잃으면 다음 표를 쓰지 않고 끝낸 표 목록과 lease_lost", async () => {
+    const { mem, kit, http } = setup();
+    await register(http);
+    const backup = await http.backup(post("/x"), route("insta"));
+    const bundle = Buffer.from(await backup.arrayBuffer()).toString("utf8");
+    const sha = backup.headers.get("x-devkit-sha256")!;
+    kit.db.insta_posts.rows[0].caption = "바뀐 글";
+    kit.db.insta_member_scheduler.rows[0].slot = "바뀜";
+    mem.calls.renew = 0;
+    mem.faults.renewFailAfter = 1;
+    const r = await http.restore(post(`/r?mode=apply&sha256=${sha}&confirm=${encodeURIComponent("insta 복원")}`, bundle), route("insta"));
+    const body = await r.json();
+    expect(r.status).toBe(409);
+    expect(body.code).toBe("lease_lost");
+    expect(body.done).toHaveLength(1);
+    // 첫 표(이름 순 insta_member_scheduler)만 되돌아오고 둘째 표는 손대지 않는다.
+    expect(kit.db.insta_member_scheduler.rows[0].slot).toBe("s0");
+    expect(kit.db.insta_posts.rows[0].caption).toBe("바뀐 글");
+  });
+
+  it("복원 미리보기는 읽기만이라 다른 작업의 임대 중에도 볼 수 있다", async () => {
+    const { mem, http } = setup();
+    await register(http);
+    const backup = await http.backup(post("/x"), route("insta"));
+    const bundle = Buffer.from(await backup.arrayBuffer()).toString("utf8");
+    mem.lease.set("insta", { token: "someone", op: "backup", until: mem.clock.ms + 30_000 });
+    const preview = await http.restore(post("/r?mode=preview", bundle), route("insta"));
+    expect(preview.status).toBe(200);
+  });
+
+  it("임대 저장소를 못 쓰면 임대 없이 진행하지 않고 503", async () => {
+    const { mem, kit, http } = setup();
+    await register(http);
+    mem.faults.acquireThrows = true;
+    const before = kit.seen.length;
+    const r = await http.backup(post("/x"), route("insta"));
+    expect([r.status, await r.json()]).toEqual([503, { code: "storage_unavailable" }]);
+    expect(kit.seen.length).toBe(before);
   });
 
   it("관리자 아님·다른 사이트에서 온 쓰기는 저장소를 열기 전에 막는다", async () => {

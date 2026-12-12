@@ -69,7 +69,15 @@ export type DevkitSiteStore = {
   recordCheck(owner: string, kit: DevkitKit, version: number, check: DevkitCheck): Promise<boolean>;
   recordBackup(owner: string, kit: DevkitKit, version: number,
     backup: Omit<DevkitBackupMeta, "createdAt">): Promise<boolean>;
+  /** 백업·복원 임대(0009). 계정·키트마다 살아 있는 임대는 하나뿐이며, 시간은 DB 시계로만 잰다. */
+  acquireLease(owner: string, kit: DevkitKit, op: DevkitLeaseOp, token: string, ttlSeconds: number): Promise<DevkitLeaseResult>;
+  /** 내 토큰의 임대가 아직 살아 있을 때만 늘린다. 이미 잃었으면 false. */
+  renewLease(owner: string, kit: DevkitKit, token: string, ttlSeconds: number): Promise<boolean>;
+  /** 내 토큰의 임대를 지금 만료시킨다(행은 남는다. DELETE 권한은 없다). */
+  releaseLease(owner: string, kit: DevkitKit, token: string): Promise<void>;
 };
+export type DevkitLeaseOp = "backup" | "restore";
+export type DevkitLeaseResult = "acquired" | "not_registered" | { busy: { op: DevkitLeaseOp | null; retryAfter: number } };
 
 const role = "dream_gemini_app";
 const table = "dream_gemini_credentials.credentials";
@@ -78,6 +86,7 @@ const engineTable = "dream_gemini_credentials.style_dna_engine_credentials";
 const generationTable = "dream_gemini_credentials.style_dna_generation_credentials";
 const devkitSitesTable = "dream_gemini_credentials.devkit_sites";
 const devkitBackupsTable = "dream_gemini_credentials.devkit_backups";
+const devkitLeasesTable = "dream_gemini_credentials.devkit_leases";
 const devkitColumns = "kit,version,site_url,supabase_url,key_id,last_check,last_backup_at,updated_at";
 const devkitBackupColumns = "id,kit_version,table_counts,sha256,size_bytes,storage_path,created_at";
 const DEVKIT_KEY_CIPHERTEXT_MAX = 2048;
@@ -495,6 +504,34 @@ export function createAnalysisCredentialStores(pool: PoolLike, ring: KeyRing) {
         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)`, [backup.id, owner, kit, backup.kitVersion, JSON.stringify(backup.tableCounts),
         backup.sha256, backup.sizeBytes, backup.storagePath]);
       return true;
+    }),
+    // 획득은 한 문장: 행이 없으면 넣고, 있으면 만료된 경우에만 덮는다. 동시에 들어와도 유일 키가 하나만 통과시킨다.
+    // 사이트 행이 없으면 넣지 않는다(외래 키 오류로 거래를 깨지 않도록).
+    acquireLease: (owner, kit, op, token, ttlSeconds) => transaction(owner, false, async client => {
+      const taken = await client.query(`INSERT INTO ${devkitLeasesTable}(owner_id,kit,token,op,expires_at)
+        SELECT $1,$2,$3,$4,clock_timestamp()+make_interval(secs=>$5) WHERE EXISTS
+          (SELECT 1 FROM ${devkitSitesTable} WHERE owner_id=$1 AND kit=$2)
+        ON CONFLICT (owner_id,kit) DO UPDATE SET token=EXCLUDED.token,op=EXCLUDED.op,expires_at=EXCLUDED.expires_at
+        WHERE ${devkitLeasesTable}.expires_at <= clock_timestamp() RETURNING token`, [owner, kit, token, op, ttlSeconds]);
+      if (taken.rowCount === 1) return "acquired" as const;
+      const { rows: [held] } = await client.query(`SELECT op,
+          greatest(1, ceil(extract(epoch FROM expires_at - clock_timestamp())))::int AS retry_after
+        FROM ${devkitLeasesTable} WHERE owner_id=$1 AND kit=$2`, [owner, kit]);
+      if (!held) {
+        const site = await client.query(`SELECT 1 FROM ${devkitSitesTable} WHERE owner_id=$1 AND kit=$2`, [owner, kit]);
+        if (site.rowCount === 0) return "not_registered" as const;
+      }
+      const leaseOp: DevkitLeaseOp | null = held?.op === "backup" || held?.op === "restore" ? held.op : null;
+      return { busy: { op: leaseOp, retryAfter: typeof held?.retry_after === "number" ? held.retry_after : 1 } };
+    }),
+    renewLease: (owner, kit, token, ttlSeconds) => transaction(owner, false, async client => {
+      const result = await client.query(`UPDATE ${devkitLeasesTable} SET expires_at=clock_timestamp()+make_interval(secs=>$4)
+        WHERE owner_id=$1 AND kit=$2 AND token=$3 AND expires_at > clock_timestamp()`, [owner, kit, token, ttlSeconds]);
+      return result.rowCount === 1;
+    }),
+    releaseLease: (owner, kit, token) => transaction(owner, false, async client => {
+      await client.query(`UPDATE ${devkitLeasesTable} SET expires_at=clock_timestamp()
+        WHERE owner_id=$1 AND kit=$2 AND token=$3 AND expires_at > clock_timestamp()`, [owner, kit, token]);
     }),
   };
   return { gemini, youtube, engines, generators, devkit };
