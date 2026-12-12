@@ -1,6 +1,7 @@
-// 배포키트 저장소를 실제 PG17(0001+0008만 설치)에 붙여 확인한다. DEVKIT_PG17_APP_URL·DEVKIT_PG17_ADMIN_URL이 있을 때만 돈다.
+// 배포키트 저장소를 실제 PG17(0001+0008+0009만 설치)에 붙여 확인한다. DEVKIT_PG17_APP_URL·DEVKIT_PG17_ADMIN_URL이 있을 때만 돈다.
 // 앱 연결은 dream_gemini_app(NOINHERIT·로그인만 켬)이고, 관리자 연결은 암호문을 들여다보거나 일부러 망가뜨리는 데만 쓴다.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -104,5 +105,104 @@ describe.runIf(appUrl && adminUrl)("배포키트 저장소 PG17", () => {
     expect(all[0]).toEqual(all[2]);
     expect(Object.keys(all[0]).sort()).toEqual(["blog", "insta"]);
     expect(borrowed).toBe(1);
+  });
+
+  // DEVKIT-LEASE-1212: 백업·복원 임대(0009).
+  const sqlFile = (name: string) => readFileSync(`lib/db/postgres/analysis-credentials/${name}`, "utf8");
+  const expireAll = () => admin.query(`BEGIN; ALTER TABLE dream_gemini_credentials.devkit_leases NO FORCE ROW LEVEL SECURITY;
+    UPDATE dream_gemini_credentials.devkit_leases SET expires_at=clock_timestamp()-interval '1 second';
+    ALTER TABLE dream_gemini_credentials.devkit_leases FORCE ROW LEVEL SECURITY; COMMIT;`);
+
+  it("임대: 두 서버(풀 둘)가 동시에 20번 잡으면 매번 정확히 하나만 잡는다", async () => {
+    const other = new Pool({ connectionString: appUrl, max: 2 });
+    try {
+      const second = createAnalysisCredentialStores(other, ring("key1")).devkit;
+      for (let round = 0; round < 20; round++) {
+        const tokens = [randomUUID(), randomUUID()];
+        const got = await Promise.all([store.acquireLease(A, "insta", "backup", tokens[0], 60),
+          second.acquireLease(A, "insta", "restore", tokens[1], 60)]);
+        expect(got.filter(g => g === "acquired")).toHaveLength(1);
+        const loser = got.find(g => g !== "acquired") as { busy: { op: string; retryAfter: number } };
+        expect(loser.busy.retryAfter).toBeGreaterThanOrEqual(59);
+        expect(loser.busy.retryAfter).toBeLessThanOrEqual(60);
+        const winner = tokens[got.indexOf("acquired")];
+        expect(loser.busy.op).toBe(winner === tokens[0] ? "backup" : "restore");
+        await store.releaseLease(A, "insta", winner);
+      }
+    } finally { await other.end(); }
+  });
+
+  it("임대: 만료되면 남이 이어받고, 원래 토큰의 연장·해제는 아무것도 바꾸지 못한다", async () => {
+    const first = randomUUID(), next = randomUUID();
+    expect(await store.acquireLease(A, "insta", "backup", first, 60)).toBe("acquired");
+    expect(await store.renewLease(A, "insta", first, 60)).toBe(true);
+    await expireAll();
+    expect(await store.acquireLease(A, "insta", "restore", next, 60)).toBe("acquired");
+    expect(await store.renewLease(A, "insta", first, 60)).toBe(false);
+    await store.releaseLease(A, "insta", first);
+    expect(await store.acquireLease(A, "insta", "backup", randomUUID(), 60)).toMatchObject({ busy: { op: "restore" } });
+    await store.releaseLease(A, "insta", next);
+    expect(await store.renewLease(A, "insta", next, 60)).toBe(false);
+  });
+
+  it("임대: 등록 안 된 키트는 not_registered, 다른 주인은 서로의 임대를 보지도 막지도 못한다", async () => {
+    expect(await store.acquireLease(A, "tistory", "backup", randomUUID(), 60)).toBe("not_registered");
+    const a = randomUUID();
+    expect(await store.acquireLease(A, "insta", "backup", a, 60)).toBe("acquired");
+    await store.write(B, "insta", { siteUrl: "https://b-insta.vercel.app", supabaseUrl: null }, 0);
+    const b = randomUUID();
+    expect(await store.acquireLease(B, "insta", "backup", b, 60)).toBe("acquired");
+    expect(await store.renewLease(B, "insta", a, 60)).toBe(false);
+    await store.releaseLease(B, "insta", a);
+    expect(await store.renewLease(A, "insta", a, 60)).toBe(true);
+    await store.releaseLease(A, "insta", a);
+    await store.releaseLease(B, "insta", b);
+  });
+
+  it("임대: 앱 역할은 지우지 못하고(UPDATE 3칸만), 주인을 지우면 임대도 함께 지워진다", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('dream_gemini.owner_id',$1,true)", [A]);
+      await expect(client.query("DELETE FROM dream_gemini_credentials.devkit_leases")).rejects.toThrow(/permission denied/);
+      await client.query("ROLLBACK");
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('dream_gemini.owner_id',$1,true)", [A]);
+      await expect(client.query("UPDATE dream_gemini_credentials.devkit_leases SET owner_id=$1", [B])).rejects.toThrow(/permission denied/);
+      await client.query("ROLLBACK");
+    } finally { client.release(); }
+    const { rows: [g] } = await admin.query(`SELECT array_agg(attname::text ORDER BY attname) cols FROM pg_attribute t
+      CROSS JOIN LATERAL aclexplode(t.attacl) a WHERE t.attrelid='dream_gemini_credentials.devkit_leases'::regclass
+      AND a.grantee='dream_gemini_app'::regrole AND a.privilege_type='UPDATE'`);
+    expect(g.cols).toEqual(["expires_at", "op", "token"]);
+    await store.acquireLease(B, "insta", "backup", randomUUID(), 60);
+    await admin.query("DELETE FROM auth.users WHERE id=$1", [B]);
+    const { rows: [n] } = await admin.query(`BEGIN; ALTER TABLE dream_gemini_credentials.devkit_leases NO FORCE ROW LEVEL SECURITY;
+      SELECT count(*)::int n FROM dream_gemini_credentials.devkit_leases WHERE owner_id='${B}'`).then(r => (r as unknown as { rows: { n: number }[] }[])[2]);
+    await admin.query("ROLLBACK");
+    expect(n.n).toBe(0);
+  });
+
+  it("임대: 0009 뒤에도 0008·0009를 다시 실행해도 통과한다", async () => {
+    await admin.query(sqlFile("0008_devkit_sites.sql"));
+    await admin.query(sqlFile("0009_devkit_leases.sql"));
+  });
+
+  it("임대 되돌리기: 살아 있는 임대가 있으면 멈추고, 만료 뒤 지우며, 다시 설치하면 돌아온다", async () => {
+    const t = randomUUID();
+    expect(await store.acquireLease(A, "insta", "restore", t, 60)).toBe("acquired");
+    await expect(admin.query(sqlFile("rollback_0009.sql"))).rejects.toThrow(/DEVKIT_ROLLBACK_LEASE_ACTIVE/);
+    await admin.query("ROLLBACK").catch(() => undefined);
+    expect(await store.renewLease(A, "insta", t, 60)).toBe(true);
+    // 0009가 남아 있으면 0008 되돌리기는 기록이 남아 멈춘다(순서: 0009 먼저).
+    await expect(admin.query(sqlFile("rollback_0008.sql"))).rejects.toThrow(/DEVKIT_ROLLBACK_SITES_REMAIN/);
+    await admin.query("ROLLBACK").catch(() => undefined);
+    await expireAll();
+    await admin.query(sqlFile("rollback_0009.sql"));
+    const { rows: [gone] } = await admin.query("SELECT to_regclass('dream_gemini_credentials.devkit_leases') r");
+    expect(gone.r).toBeNull();
+    await expect(store.acquireLease(A, "insta", "backup", randomUUID(), 60)).rejects.toThrow(/unavailable/);
+    await admin.query(sqlFile("0009_devkit_leases.sql"));
+    expect(await store.acquireLease(A, "insta", "backup", randomUUID(), 60)).toBe("acquired");
   });
 });
