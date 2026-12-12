@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { IconName } from "@/components/ui/Icon";
 import { useSessionBoundary } from "@/components/auth/session-boundary";
 import styles from "./admin.module.css";
-import { apiPlatformLabel, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
+import { apiPlatformLabel, devkitPath, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
 
 // 이전 이미지 북마크는 독립 Style DNA 화면으로, 상단 이미지 분석 메뉴는 관리자 본문의 작업실로 연결한다.
 export const analysisPrograms = [
@@ -89,7 +89,10 @@ export function useAdminSection() {
   return sectionFromHash(useSyncExternalStore(subscribeLocation, browserHash, serverHash));
 }
 
-export function AdminNavigation({ devDocs = false }: { devDocs?: boolean }) {
+// 관리자 본문 밖 독립 화면(개발 문서 관리·배포키트 운영). 독립 화면에서는 해시 칸 링크에 "/admin"을 붙이고 칸 선택 표시를 끈다.
+export type AdminStandalonePage = "dev-docs" | "devkit";
+export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
+  const standalone = page !== undefined;
   const hash = useSyncExternalStore(subscribeLocation, browserHash, serverHash);
   const current = sectionFromHash(hash);
   const currentMenu = current === imageShareSection || current === analysisResultsSection ? reviewSectionId : current;
@@ -186,18 +189,18 @@ export function AdminNavigation({ devDocs = false }: { devDocs?: boolean }) {
   useLayoutEffect(() => {
     const workspace = navigation.current?.closest("[data-admin-workspace]");
     const section = document.getElementById(current);
-    if (devDocs || !workspace || !section) return;
+    if (standalone || !workspace || !section) return;
     workspace.setAttribute("data-admin-ready", "true");
     section.setAttribute("data-active-section", "true");
     return () => { section.removeAttribute("data-active-section"); };
-  }, [current, devDocs]);
+  }, [current, standalone]);
 
   useLayoutEffect(() => {
-    if (!devDocs && isLegacyImageHash(hash)) window.location.replace(styleDnaPath);
-  }, [devDocs, hash]);
+    if (!standalone && isLegacyImageHash(hash)) window.location.replace(styleDnaPath);
+  }, [standalone, hash]);
 
   useEffect(() => {
-    if (devDocs || isLegacyImageHash(hash)) return;
+    if (standalone || isLegacyImageHash(hash)) return;
     if (hash === legacyOverviewHash) {
       history.replaceState(history.state, "", `#${current}`);
     }
@@ -209,18 +212,20 @@ export function AdminNavigation({ devDocs = false }: { devDocs?: boolean }) {
       frame = requestAnimationFrame(() => focusSection(destination));
     });
     return () => cancelAnimationFrame(frame);
-  }, [current, devDocs, hash]);
+  }, [current, standalone, hash]);
 
   return <nav ref={navigation} className={styles.navigation} aria-label="관리 메뉴" hidden={!shown || undefined} inert={!shown || undefined}>
     <ul className={styles.operationLinks} aria-label="운영 메뉴">
       {operations.map(({ id, label, emoji }) => <li key={id} className={id === "admin-manual" ? styles.manualNav : undefined}>
         {/* P1-00-ADMIN-PLATFORM-CONSOLE-OPTION3: 분석 프로그램 세 개는 보라 배경·개별 테두리(3안). 현재 위치는 aria-current로 따로 표시한다. */}
-        <a href={`${devDocs ? "/admin" : ""}#${id}`} aria-current={!devDocs && id === currentMenu ? "location" : undefined}
+        <a href={`${standalone ? "/admin" : ""}#${id}`} aria-current={!standalone && id === currentMenu ? "location" : undefined}
           data-analysis={analysisPrograms.some(program => program.id === id) || undefined}>
           <span className={styles.navEmoji} data-emoji={emoji} aria-hidden="true" />{label}
         </a>
       </li>)}
-      <li><Link href="/admin/dev-docs" aria-current={devDocs ? "page" : undefined} prefetch={false}>개발 문서 관리</Link></li>
+      {/* DEVKIT-ADMIN-FRONT-1210: 펼침 메뉴 없이 링크 하나. 키트 네 개는 /admin/devkit 안 카드로 나눈다. */}
+      <li><Link href={devkitPath} aria-current={page === "devkit" ? "page" : undefined} prefetch={false}>배포키트 운영</Link></li>
+      <li><Link href="/admin/dev-docs" aria-current={page === "dev-docs" ? "page" : undefined} prefetch={false}>개발 문서 관리</Link></li>
     </ul>
   </nav>;
 }

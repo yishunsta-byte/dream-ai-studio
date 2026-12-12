@@ -1,0 +1,61 @@
+/* DEVKIT-ADMIN-FRONT-1211: 배포키트 운영 화면. 색은 관리자 화면 변수(admin.module.css .console)를 쓴다. */
+.page { width: min(100% - 2rem, 1180px); margin: 2rem auto 4rem; display: grid; gap: var(--sp-4, 1rem); min-width: 0; }
+.page h1 { margin: 0; }
+.lead { margin: 0; max-width: 70ch; color: var(--fg-default); }
+.note { margin: 0; font-size: .9rem; color: var(--fg-muted); }
+.stack { display: grid; gap: var(--sp-3, .75rem); }
+
+.cards { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4, 1rem);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
+.card { min-width: 0; display: grid; gap: var(--sp-3, .75rem); padding: 1rem; background: var(--bg-surface);
+  border: 1px solid var(--line); border-radius: .6rem; }
+.cardHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.cardHead h2 { margin: 0; font-size: 1.1rem; }
+
+.facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .8rem; }
+.facts dt { color: var(--fg-muted); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.facts a { color: var(--fg-link); }
+
+.message { margin: 0; min-height: 1.4em; overflow-wrap: anywhere; }
+.message:empty { display: none; }
+.message[data-tone="ok"] { color: var(--st-success-fg); }
+.message[data-tone="warn"] { color: var(--st-warning-fg); }
+.message[data-tone="error"] { color: var(--st-danger-fg); }
+
+.actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; }
+
+.edit { border-top: 1px solid var(--line); padding-top: .6rem; min-width: 0; }
+.edit > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: var(--weight-semibold, 600); }
+.edit > summary:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; border-radius: .3rem; }
+.edit[open] > summary { margin-bottom: .5rem; }
+
+.form, .restore, .preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; min-width: 0; }
+.form > button, .restore > button, .preview > button { justify-self: start; }
+/* 위쪽 고정 관리 메뉴가 키보드 초점·스크롤 대상을 가리지 않게 한다(관리자 본문과 같은 여백). */
+.page :is(a, button, input, summary, h1, h2, h4) { scroll-margin-top: var(--admin-nav-offset, 8rem); }
+.form input:not([type="radio"]), .restore input:not([type="file"]) {
+  width: 100%; min-height: 44px; font: inherit; color: inherit; background: var(--bg-sunken);
+  border: 1px solid var(--line-strong); border-radius: .35rem; padding: .45rem .6rem;
+}
+.form input:focus-visible, .restore input:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 1px; }
+.restore input[type="file"] { width: 100%; max-width: 100%; min-width: 0; }
+.keyChoice { margin: .3rem 0 0; padding: .6rem .75rem; display: grid; gap: .4rem; border: 1px solid var(--line); border-radius: .4rem; min-width: 0; }
+.keyChoice legend { padding: 0 .3rem; }
+.keyChoice label:has(input[type="radio"]) { display: flex; align-items: center; gap: .45rem; min-height: 44px; }
+.keyChoice input[type="radio"] { width: 1.1rem; height: 1.1rem; }
+
+.preview { margin-top: .5rem; padding: .75rem; background: var(--bg-sunken); border: 1px solid var(--st-warning-line); border-radius: .45rem; }
+.preview h4, .preview p { margin: 0; overflow-wrap: anywhere; }
+
+.tableWrap { max-width: 100%; overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.table th, .table td { text-align: start; padding: .35rem .5rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.table th { color: var(--fg-muted); font-weight: var(--weight-semibold, 600); }
+
+@media (max-width: 600px) {
+  .page { width: min(100% - 1.5rem, 1180px); margin-top: 1.25rem; }
+  .card { padding: .8rem; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .facts dt { margin-top: .25rem; }
+}
