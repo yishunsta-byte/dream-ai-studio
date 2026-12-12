@@ -19,11 +19,15 @@ export function DevkitRestore({ kit, title, locked, run, fail, say }: {
   const [typed, setTyped] = useState("");
   const [working, setWorking] = useState<"preview" | "apply">();
   const fileField = useRef<HTMLInputElement>(null);
-  // 실행 버튼이 사라지면 초점을 파일 선택으로 돌린다. 처리 중엔 파일 선택이 잠겨 있으니 잠금이 풀린 뒤 옮긴다.
+  const area = useRef<HTMLDivElement>(null);
+  // 실행 버튼이 사라지면 초점을 파일 선택으로 돌린다(DESIGN-DEVKIT-RESTORE-FOCUS-1212). 처리 중엔 파일 선택이 잠겨 있으니 잠금이 풀린 렌더에서 한 번만 옮긴다.
+  // 기다리는 동안 사용자가 복원 영역 밖으로 초점을 옮겼으면 그 자리를 빼앗지 않는다(초점이 없거나 이 영역 안일 때만 옮김).
   const refocus = useRef(false);
   useEffect(() => {
     if (!refocus.current || locked) return;
     refocus.current = false;
+    const here = document.activeElement;
+    if (here && here !== document.body && !area.current?.contains(here)) return;
     fileField.current?.focus();
   }, [locked]);
   const reset = () => { setPreview(null); setTyped(""); };
@@ -62,7 +66,7 @@ export function DevkitRestore({ kit, title, locked, run, fail, say }: {
   }
 
   const skippedOther = preview ? preview.skipped.filter(name => !preview.skippedNoKey.includes(name)) : [];
-  return <div className={styles.restore}>
+  return <div className={styles.restore} ref={area}>
     <label htmlFor={`${id}-file`}>복원할 백업 파일(.json)</label>
     <input id={`${id}-file`} ref={fileField} type="file" accept="application/json,.json" disabled={locked}
       onChange={event => { setFile(event.currentTarget.files?.[0] ?? null); reset(); }} />
