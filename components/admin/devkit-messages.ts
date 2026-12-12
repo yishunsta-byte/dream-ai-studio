@@ -28,7 +28,8 @@ const codeMessages: Record<string, string> = {
   key_missing: "키트 DB 관리자 키가 등록되어 있지 않아요.",
   no_kit_version: "아직 배포판이 없는 키트라 백업할 수 없어요.",
   changed: "백업하는 동안 키트 DB 행이 바뀌었어요. 잠시 뒤 다시 백업해 주세요.",
-  busy: "이미 처리 중이에요.",
+  busy: "이 키트에서 다른 작업이 실행 중이에요. 끝난 뒤 다시 시도해 주세요.",
+  lease_lost: "실행 권한이 끊겨 멈췄어요. 잠시 뒤 다시 시도해 주세요.",
   key_rejected: "키트 DB가 관리자 키를 거절했어요. 키를 다시 등록해 주세요.",
   too_many_rows: "행이 너무 많아 한 번에 백업할 수 없어요.",
   too_large: "파일이 너무 커요.",
@@ -45,7 +46,9 @@ const codeMessages: Record<string, string> = {
   supabase_unreachable: "키트 DB(Supabase)에 연결하지 못했어요.",
 };
 
-/** 실패 한 줄. restore_partial은 어느 표에서 멈췄는지와 이미 되넣은 표 수를 함께 적는다. */
+const opNames: Record<string, string> = { backup: "백업", restore: "복원" };
+
+/** 실패 한 줄. restore_partial은 어느 표에서 멈췄는지와 이미 되넣은 표 수를 함께 적는다. busy·lease_lost는 DEVKIT-LEASE-1212 응답을 읽는다. */
 export function devkitFailureText(outcome: DevkitFailure): string {
   if (outcome.kind === "login") return "로그인이 끝났어요. 다시 로그인해 주세요.";
   if (outcome.kind === "forbidden") return "이 계정에는 배포키트 운영 권한이 없어요.";
@@ -55,6 +58,17 @@ export function devkitFailureText(outcome: DevkitFailure): string {
     const table = typeof outcome.extra?.failedTable === "string" ? outcome.extra.failedTable : "알 수 없는 표";
     const done = Array.isArray(outcome.extra?.done) ? outcome.extra.done.length : 0;
     return `복원이 '${table}' 표에서 멈췄어요. 그 앞 ${done}개 표는 되넣었고, '${table}' 표도 일부 행이 이미 들어갔을 수 있어요. 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.`;
+  }
+  if (outcome.code === "busy") {
+    const op = typeof outcome.extra?.op === "string" ? opNames[outcome.extra.op] : undefined;
+    const after = typeof outcome.extra?.retryAfter === "number" ? outcome.extra.retryAfter : undefined;
+    const what = op ? `다른 곳에서 이 키트의 ${op}을 실행 중이에요.` : "이 키트에서 다른 작업이 실행 중이에요.";
+    return after === undefined ? `${what} 끝난 뒤 다시 시도해 주세요.` : `${what} 약 ${Math.max(1, after)}초 뒤 다시 시도해 주세요.`;
+  }
+  if (outcome.code === "lease_lost") {
+    if (!Array.isArray(outcome.extra?.done)) return "백업하는 동안 실행 권한이 끊겨 멈췄어요. 백업 파일과 기록은 만들지 않았어요. 잠시 뒤 다시 백업해 주세요.";
+    const done = outcome.extra.done.length;
+    return `복원하는 동안 실행 권한이 끊겨 멈췄어요. 앞의 ${done}개 표는 되넣었고, 그다음 표부터는 쓰지 않았어요. 자동으로 다시 보내지 않았으니 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.`;
   }
   return codeMessages[outcome.code] ?? "요청을 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.";
 }

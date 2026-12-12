@@ -55,7 +55,7 @@ export type DevkitOutcome<T> = { kind: "ok"; value: T } | DevkitFailure;
 const knownCodes = new Set(["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url", "key_needs_reentry",
   "stale", "not_registered", "key_missing", "no_kit_version", "changed", "busy", "key_rejected", "too_many_rows", "too_large", "confirm_required",
   "unknown_backup", "kit_mismatch", "version_mismatch", "not_json", "restore_partial", "timed_out", "blocked", "unreachable", "bad_response",
-  "not_installed", "supabase_unreachable"]);
+  "not_installed", "supabase_unreachable", "lease_lost"]);
 
 async function failure(response: Response): Promise<DevkitFailure> {
   if (response.status === 401) return { kind: "login" };
@@ -66,6 +66,9 @@ async function failure(response: Response): Promise<DevkitFailure> {
   const extra: Record<string, unknown> = {};
   for (const key of ["reason", "table", "failedTable", "cause"]) if (typeof body?.[key] === "string") extra[key] = body[key];
   if (Array.isArray(body?.done)) { const done = tableRows.safeParse(body.done); if (done.success) extra.done = done.data; }
+  // busy(DEVKIT-LEASE-1212): 다른 곳에서 돌고 있는 작업 종류와 다시 해 볼 만한 초. 모르는 값은 버린다.
+  if (body?.op === "backup" || body?.op === "restore") extra.op = body.op;
+  if (typeof body?.retryAfter === "number" && Number.isInteger(body.retryAfter) && body.retryAfter >= 0 && body.retryAfter <= 3600) extra.retryAfter = body.retryAfter;
   return { kind: "code", code, status: response.status, ...(Object.keys(extra).length && { extra }) };
 }
 

@@ -90,12 +90,31 @@ describe("실패 구분과 문구", () => {
     expect(devkitFailureText(result.kind === "code" ? result : { kind: "failed" }))
       .toBe("복원이 'posts' 표에서 멈췄어요. 그 앞 2개 표는 되넣었고, 'posts' 표도 일부 행이 이미 들어갔을 수 있어요. 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.");
   });
+  it("busy는 실행 중인 작업과 다시 해 볼 초를 알려 주고, 모르는 값은 버린다(DEVKIT-LEASE-1212)", async () => {
+    stubFetch(json({ code: "busy", op: "restore", retryAfter: 42 }, 409));
+    const busy = await applyDevkitRestore("insta", new Blob(["{}"]), sha);
+    expect(busy).toEqual({ kind: "code", code: "busy", status: 409, extra: { op: "restore", retryAfter: 42 } });
+    expect(devkitFailureText(busy.kind === "code" ? busy : { kind: "failed" })).toBe("다른 곳에서 이 키트의 복원을 실행 중이에요. 약 42초 뒤 다시 시도해 주세요.");
+    expect(devkitFailureText({ kind: "code", code: "busy", status: 409, extra: { op: "backup", retryAfter: 0 } })).toBe("다른 곳에서 이 키트의 백업을 실행 중이에요. 약 1초 뒤 다시 시도해 주세요.");
+    stubFetch(json({ code: "busy", op: "drop", retryAfter: 1.5 }, 409));
+    const odd = await applyDevkitRestore("insta", new Blob(["{}"]), sha);
+    expect(odd).toEqual({ kind: "code", code: "busy", status: 409 });
+    expect(devkitFailureText(odd.kind === "code" ? odd : { kind: "failed" })).toBe("이 키트에서 다른 작업이 실행 중이에요. 끝난 뒤 다시 시도해 주세요.");
+  });
+  it("lease_lost는 백업(기록 없음)과 복원(되넣은 표 수·다음 표 안 씀·자동 재전송 없음)을 나눠 알린다", async () => {
+    stubFetch(json({ code: "lease_lost", done: [{ name: "accounts", rows: 2 }] }, 409));
+    const restore = await applyDevkitRestore("insta", new Blob(["{}"]), sha);
+    expect(devkitFailureText(restore.kind === "code" ? restore : { kind: "failed" }))
+      .toBe("복원하는 동안 실행 권한이 끊겨 멈췄어요. 앞의 1개 표는 되넣었고, 그다음 표부터는 쓰지 않았어요. 자동으로 다시 보내지 않았으니 연결 확인으로 상태를 본 뒤 다시 복원할지 정해 주세요.");
+    expect(devkitFailureText({ kind: "code", code: "lease_lost", status: 409 }))
+      .toBe("백업하는 동안 실행 권한이 끊겨 멈췄어요. 백업 파일과 기록은 만들지 않았어요. 잠시 뒤 다시 백업해 주세요.");
+  });
   it("서버 code마다 일반 실패 문구가 아닌 고유 문구가 있다", () => {
     const generic = devkitFailureText({ kind: "failed" });
     const codes = ["storage_unavailable", "unknown_kit", "invalid_input", "invalid_site_url", "invalid_supabase_url", "key_needs_supabase_url", "key_needs_reentry",
       "stale", "not_registered", "key_missing", "no_kit_version", "changed", "busy", "key_rejected", "too_many_rows", "too_large", "confirm_required",
       "unknown_backup", "kit_mismatch", "version_mismatch", "not_json", "timed_out", "blocked", "unreachable", "bad_response",
-      "not_installed", "supabase_unreachable"];
+      "not_installed", "supabase_unreachable", "lease_lost"];
     for (const code of codes) expect(devkitFailureText({ kind: "code", code, status: 400 }), code).not.toBe(generic);
     for (const text of Object.values(devkitCheckMessages)) expect(text.length).toBeGreaterThan(5);
   });
