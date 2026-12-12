@@ -389,6 +389,21 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
           assert(i < 1200 && child.exitCode === null, "Next startup failed: " + logs.slice(-2000));
           await delay(100);
         }
+        // BACKEND-PROXY-AUTH-TIMING-1211: 실제 Next에서 앞단 로그인 확인 시간이 관리자 GET의 Server-Timing에 proxy-auth로 실린다.
+        // 바깥에서 보낸 가짜 값(59999.9)은 앞단이 지우고 잰 값으로 덮어쓰며, 로그인 안 한 요청에는 Server-Timing이 없다.
+        {
+          const timedPath = origin + "/api/admin/style-dna/generation-credentials", spoof = { "x-dream-proxy-auth-ms": "59999.9" };
+          const owner = await fetch(timedPath, { redirect: "manual", headers: { cookie: actors[0].cookie, ...spoof } });
+          const anonymous = await fetch(timedPath, { redirect: "manual", headers: spoof });
+          await Promise.all([owner.arrayBuffer(), anonymous.arrayBuffer()]);
+          const timing = owner.headers.get("server-timing") ?? "";
+          const proxyAuth = timing.match(/(?:^|, )proxy-auth;dur=(\d+\.\d)(?:, |$)/)?.[1];
+          assert(![401, 403].includes(owner.status), "proxy timing owner status " + owner.status);
+          assert(proxyAuth && proxyAuth !== "59999.9" && Number(proxyAuth) >= 0, "proxy-auth missing or spoofed: " + timing);
+          assert.deepEqual([anonymous.status, anonymous.headers.get("server-timing")], [401, null]);
+          console.log(JSON.stringify({ check: "proxy-auth-timing", stage: "http", owner: owner.status, proxyAuth: Number(proxyAuth),
+            order: timing.split(", ").map(item => item.split(";")[0]), anonymous: anonymous.status, spoofIgnored: true }));
+        }
         await verify(call);
         for (const key of seedreamKeys) assert(!logs.includes(key), "key in Next output");
         assert(!/uncaughtException|unhandledRejection/.test(allLogs), "uncaught error in Next: " + allLogs.match(/.*(?:uncaughtException|unhandledRejection).*/)?.[0]);

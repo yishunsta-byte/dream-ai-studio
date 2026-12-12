@@ -1,6 +1,7 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
+import { proxyAuthTimingHeader, readProxyAuthMs } from "./proxy-timing";
 
 // BACKEND-ADMIN-SERVER-TIMING-1209: 쉰 뒤 첫 관리자 요청 지연의 원인 구분용 계측.
 // 요청 하나 안에서만 시간을 모으고(AsyncLocalStorage), 로그인 확인이 허용 관리자(verified)로 끝난 응답에만
@@ -11,7 +12,7 @@ const instance = randomBytes(4).toString("hex");
 const bootedAt = Date.now();
 let served = 0;
 
-export type TimingName = "auth" | "cred-conn" | "cred-tx" | "sdna-conn" | "sdna-tx";
+export type TimingName = "proxy-auth" | "auth" | "cred-conn" | "cred-tx" | "sdna-conn" | "sdna-tx";
 type Entry = { name: TimingName; dur: number; desc?: string };
 type Collector = { entries: Entry[]; verified: boolean };
 
@@ -55,8 +56,11 @@ export function withServerTiming<A extends unknown[]>(handler: (...args: A) => R
     const startedAt = performance.now();
     const response = await collector.run(current, () => handler(...args));
     if (!current.verified) return response;
+    // 앞단(proxy.ts) 로그인 확인 시간(BACKEND-PROXY-AUTH-TIMING-1211): 앞단이 쓴 내부 머리글을 숫자 검사 뒤에만 싣는다.
+    const request = args[0] instanceof Request ? args[0] : undefined;
+    const proxyAuth = readProxyAuthMs(request?.headers.get(proxyAuthTimingHeader));
     const value = [`inst;desc=${instance}`, `boot;dur=${Date.now() - bootedAt}`, `n;desc=${order}`,
-      ...current.entries.map(format), `app;dur=${(performance.now() - startedAt).toFixed(1)}`].join(", ");
+      ...(proxyAuth === undefined ? [] : [format({ name: "proxy-auth", dur: proxyAuth })]), ...current.entries.map(format), `app;dur=${(performance.now() - startedAt).toFixed(1)}`].join(", ");
     try {
       response.headers.append("server-timing", value);
       return response;
