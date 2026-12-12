@@ -179,7 +179,8 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
         return json({ code: "confirm_required" }, 428);
       }
       return leased(owner, kit, store, "restore", async lease => {
-        const planned = await planRestore(request, owner, kit, store, bundle);
+        // 표 목록 조회도 표 하나와 같은 상한 안에서(임대 60초가 그동안 만료되지 않게).
+        const planned = await planRestore(request, owner, kit, store, bundle, lease.tableSignal(request));
         if (planned instanceof Response) return planned;
         const { ctx, writable, plan, summary } = planned;
         const done: { name: string; rows: number }[] = [];
@@ -207,7 +208,7 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
     let bundle: ReturnType<typeof serializeBundle>;
     const createdAt = deps.now();
     try {
-      const tables = await listKitTables(ctx);
+      const tables = await listKitTables({ ...ctx, signal: lease.tableSignal(request) });
       const read: { name: string; rows: Record<string, unknown>[] }[] = [];
       for (const table of tables) {
         // 임대를 잃었으면 묶음도 기록도 남기지 않는다.
@@ -230,7 +231,8 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
     } });
   }
 
-  async function planRestore(request: Request, owner: string, kit: DevkitKit, store: DevkitSiteStore, bundle: ReturnType<typeof parseBundle>) {
+  async function planRestore(request: Request, owner: string, kit: DevkitKit, store: DevkitSiteStore, bundle: ReturnType<typeof parseBundle>,
+    listSignal: AbortSignal = request.signal) {
     const known = await store.findBackup(owner, kit, bundle.sha256);
     if (!known) return json({ code: "unknown_backup" }, 422);
     const opened = await store.open(owner, kit);
@@ -238,7 +240,7 @@ export function createDevkitHttp(overrides: Partial<typeof devkitHttpDefaults> =
     if (opened.serviceKey === null || opened.supabaseUrl === null) return json({ code: "key_missing" }, 409);
     const ctx = { base: opened.supabaseUrl, key: opened.serviceKey, send: deps.send, signal: request.signal };
     let live: KitTable[];
-    try { live = await listKitTables(ctx); } catch (error) { return kitFailure(error); }
+    try { live = await listKitTables({ ...ctx, signal: listSignal }); } catch (error) { return kitFailure(error); }
     const writable = live.filter(t => t.primaryKey.length > 0);
     const plan = restorePlan(bundle, writable.map(t => t.name));
     const noKey = live.filter(t => t.primaryKey.length === 0).map(t => t.name);
