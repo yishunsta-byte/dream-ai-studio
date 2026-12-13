@@ -3,15 +3,21 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type CookieSetter = (cookies: { name: string; value: string; options?: Record<string, unknown> }[]) => void;
-const auth = vi.hoisted(() => ({ user: null as null | { email: string }, refresh: false, delayMs: 0 }));
+const auth = vi.hoisted(() => ({ user: null as null | { email: string }, refresh: false, delayMs: 0, getUser: 0, getSession: 0 }));
 vi.mock("server-only", () => ({}));
 vi.mock("@supabase/ssr", () => ({
-  createServerClient: (_url: string, _key: string, options: { cookies: { setAll: CookieSetter } }) => ({ auth: { getUser: async () => {
-    if (auth.delayMs) await new Promise(resolve => setTimeout(resolve, auth.delayMs));
-    // 세션 갱신: Supabase가 새 쿠키를 쓰는 경우를 흉내 낸다.
-    if (auth.refresh) options.cookies.setAll([{ name: "sb-test-auth-token", value: "refreshed", options: { path: "/", httpOnly: true } }]);
-    return { data: { user: auth.user } };
-  } } }),
+  createServerClient: (_url: string, _key: string, options: { cookies: { setAll: CookieSetter } }) => {
+    // 세션 갱신: Supabase가 새 쿠키를 쓰는 경우를 흉내 낸다(getUser·getSession 모두 만료 시 갱신한다).
+    const settle = async () => {
+      if (auth.delayMs) await new Promise(resolve => setTimeout(resolve, auth.delayMs));
+      if (auth.refresh) options.cookies.setAll([{ name: "sb-test-auth-token", value: "refreshed", options: { path: "/", httpOnly: true } }]);
+    };
+    return { auth: {
+      getUser: async () => { auth.getUser++; await settle(); return { data: { user: auth.user } }; },
+      // 쿠키 세션은 사용자 확인 없이 있음/없음만 준다(허용 이메일이 아니어도 세션은 있다).
+      getSession: async () => { auth.getSession++; await settle(); return { data: { session: auth.user && { access_token: "t" } } }; },
+    } };
+  },
 }));
 
 const { proxyAuthTimingHeader, readProxyAuthMs, formatProxyAuthMs } = await import("@/lib/observability/proxy-timing");
@@ -25,7 +31,7 @@ beforeEach(() => {
   for (const key of KEYS) saved[key] = process.env[key];
   Object.assign(process.env, { DREAM_AUTH_MODE: "supabase", NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
     NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-test", DREAM_ALLOWED_EMAILS: "owner@example.com" });
-  Object.assign(auth, { user: null, refresh: false, delayMs: 0 });
+  Object.assign(auth, { user: null, refresh: false, delayMs: 0, getUser: 0, getSession: 0 });
 });
 afterEach(() => { for (const key of KEYS) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } });
 
@@ -56,7 +62,7 @@ describe("앞단 로그인 확인 시간 넘기기", () => {
     expect(denied.status).toBe(401);
     expect(denied.headers.get(forwardedHeader)).toBeNull();
     auth.user = { email: "other@example.com" };
-    expect((await call("/api/admin/render-queue")).status).toBe(403);
+    expect((await call("/admin")).status).toBe(307);
     auth.user = { email: "owner@example.com" };
     const login = await call("/login", { [proxyAuthTimingHeader]: "5.0" });
     expect(login.headers.get(forwardedHeader)).toBeNull();
@@ -93,4 +99,40 @@ describe("Server-Timing에 proxy-auth 싣기", () => {
     expect([formatProxyAuthMs(-3), formatProxyAuthMs(12.345), formatProxyAuthMs(1e9)]).toEqual(["0.0", "12.3", "60000.0"]);
     expect([readProxyAuthMs("0.0"), readProxyAuthMs("60000.0"), readProxyAuthMs(null)]).toEqual([0, 60000, undefined]);
   });
+});
+
+describe("관리자 API는 앞단 getUser 없이 세션만 본다(BACKEND-PROXY-ADMIN-API-SESSION-1213)", () => {
+  it("세션이 있으면 getUser를 부르지 않고 경로로 넘긴다(허용 이메일 확인은 경로 몫)", async () => {
+    auth.user = { email: "other@example.com" };
+    const response = await call("/api/admin/style-dna");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect([auth.getUser, auth.getSession]).toEqual([0, 1]);
+    expect(response.headers.get(forwardedHeader)).toMatch(/^\d{1,5}\.\d$/);
+  });
+
+  it("세션이 없으면 앞단에서 401 JSON, 넘기지 않는다", async () => {
+    const response = await call("/api/admin/devkit/sites", { [proxyAuthTimingHeader]: "5.0" });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "AUTH_REQUIRED" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get(forwardedHeader)).toBeNull();
+    expect(auth.getUser).toBe(0);
+  });
+
+  it("세션 갱신 쿠키는 넘기는 응답에 그대로 실린다", async () => {
+    auth.user = { email: "owner@example.com" };
+    auth.refresh = true;
+    const response = await call("/api/admin/render-queue");
+    expect(response.cookies.get("sb-test-auth-token")).toMatchObject({ value: "refreshed", path: "/", httpOnly: true });
+    expect(response.headers.get("x-middleware-request-cookie")).toContain("sb-test-auth-token=refreshed");
+  });
+
+  it.each(["/api/administrator", "/api/Admin/style-dna", "/admin", "/admin/style-dna", "/api/jobs"])(
+    "%s는 예전처럼 getUser와 허용 이메일을 앞단에서 확인한다", async path => {
+      auth.user = { email: "other@example.com" };
+      const response = await call(path);
+      expect(response.status).toBe(path.startsWith("/api/") ? 403 : 307);
+      expect([auth.getUser, auth.getSession]).toEqual([1, 0]);
+    });
 });

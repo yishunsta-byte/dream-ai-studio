@@ -310,7 +310,10 @@ async function runGenerationRuntime() {
       return { profile, token, cookie: `sb-${ref}-auth-token=base64-` + b64({ access_token: token, refresh_token: "synthetic", expires_at: now + 3600,
         expires_in: 3600, token_type: "bearer", user: profile }) };
     });
+    // BACKEND-PROXY-ADMIN-API-SESSION-1213: 인증 서버 사용자 확인(getUser) 횟수를 센다.
+    let authUserCalls = 0;
     const auth = createHttpsServer({ cert, key: await fs.readFile(keyFile) }, (req, res) => {
+      if (req.url === "/auth/v1/user") authUserCalls++;
       const actor = req.url === "/auth/v1/user" && req.headers.apikey === publicKey ? actors.find(a => req.headers.authorization === `Bearer ${a.token}`) : undefined;
       res.writeHead(actor ? 200 : 401, { "content-type": "application/json" });
       res.end(JSON.stringify(actor?.profile ?? { message: "Synthetic unauthorized" }));
@@ -393,8 +396,12 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         // 바깥에서 보낸 가짜 값(59999.9)은 앞단이 지우고 잰 값으로 덮어쓰며, 로그인 안 한 요청에는 Server-Timing이 없다.
         {
           const timedPath = origin + "/api/admin/style-dna/generation-credentials", spoof = { "x-dream-proxy-auth-ms": "59999.9" };
+          const callsBefore = authUserCalls;
           const owner = await fetch(timedPath, { redirect: "manual", headers: { cookie: actors[0].cookie, ...spoof } });
+          const ownerAuthCalls = authUserCalls - callsBefore;
           const anonymous = await fetch(timedPath, { redirect: "manual", headers: spoof });
+          // 관리자 API는 앞단이 세션만 보고, 인증 서버 확인은 경로의 1회뿐이다. 세션 없는 요청은 인증 서버를 부르지 않는다.
+          assert.deepEqual([ownerAuthCalls, authUserCalls - callsBefore], [1, 1], "admin API getUser calls");
           await Promise.all([owner.arrayBuffer(), anonymous.arrayBuffer()]);
           const timing = owner.headers.get("server-timing") ?? "";
           const proxyAuth = timing.match(/(?:^|, )proxy-auth;dur=(\d+\.\d)(?:, |$)/)?.[1];
@@ -402,7 +409,7 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
           assert(proxyAuth && proxyAuth !== "59999.9" && Number(proxyAuth) >= 0, "proxy-auth missing or spoofed: " + timing);
           assert.deepEqual([anonymous.status, anonymous.headers.get("server-timing")], [401, null]);
           console.log(JSON.stringify({ check: "proxy-auth-timing", stage: "http", owner: owner.status, proxyAuth: Number(proxyAuth),
-            order: timing.split(", ").map(item => item.split(";")[0]), anonymous: anonymous.status, spoofIgnored: true }));
+            order: timing.split(", ").map(item => item.split(";")[0]), anonymous: anonymous.status, spoofIgnored: true, ownerAuthCalls }));
         }
         await verify(call);
         for (const key of seedreamKeys) assert(!logs.includes(key), "key in Next output");

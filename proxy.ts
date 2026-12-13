@@ -30,6 +30,9 @@ function deny(request: NextRequest, status: 401 | 403 | 503, code: string, messa
   return response;
 }
 
+// 정확히 "/api/admin"과 그 아래만. 대소문자·다른 접두어는 아래 기존 getUser 확인을 그대로 탄다.
+const isAdminApiPath = (pathname: string) => pathname === "/api/admin" || pathname.startsWith("/api/admin/");
+
 export async function proxy(request: NextRequest) {
   // 공개 메인 "/"와 고정 이미지 6개: 로그인 설정·세션과 상관없이 바로 통과(세션 갱신·쿠키 쓰기 없음).
   // 다른 모든 경로는 아래 기존 순서(설정 확인 → 세션 갱신 → 공개 인증 경로 → 로그인·허용 확인)를 그대로 거친다.
@@ -69,6 +72,20 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
+  // BACKEND-PROXY-ADMIN-API-SESSION-1213: 관리자 API는 경로가 스스로 getUser·허용 이메일을 확인한다
+  // (tests/api-auth.test.ts "direct route calls without proxy"가 모든 /api/admin 경로를 앞단 없이 묶는다).
+  // 그래서 앞단은 세션 갱신(쿠키 쓰기)과 세션 없음 401만 맡고, 인증 서버 확인(getUser)은 경로 1회로 줄인다.
+  // getSession은 쿠키를 읽고 만료됐을 때만 갱신한다. 여기서 사용자 정보(이메일)는 믿지도 쓰지도 않는다.
+  if (isAdminApiPath(request.nextUrl.pathname)) {
+    const sessionStartedAt = performance.now();
+    const { data: { session } } = await supabase.auth.getSession();
+    const sessionMs = performance.now() - sessionStartedAt;
+    if (!session) return deny(request, 401, "AUTH_REQUIRED", AUTH_MESSAGES.required, response);
+    request.headers.set(proxyAuthTimingHeader, formatProxyAuthMs(sessionMs));
+    const forwarded = NextResponse.next({ request });
+    response.cookies.getAll().forEach((cookie) => forwarded.cookies.set(cookie));
+    return forwarded;
+  }
   // 세션을 새로 고친다. getUser는 Supabase 인증 서버에 토큰을 확인한다.
   const authStartedAt = performance.now();
   const { data: { user } } = await supabase.auth.getUser();
