@@ -136,3 +136,37 @@ describe("관리자 API는 앞단 getUser 없이 세션만 본다(BACKEND-PROXY-
       expect([auth.getUser, auth.getSession]).toEqual([1, 0]);
     });
 });
+describe("관리자 읽기 표시는 앞단만 단다(BACKEND-IDLE-ROUTE-AUTH-1214)", () => {
+  const mark = "x-dream-admin-read-claims";
+  const send = (path: string, method: string, headers: Record<string, string> = {}) =>
+    proxy(new NextRequest(new URL(path, "https://studio.test"), { method, headers }));
+  const carried = (response: Response) => ({
+    value: response.headers.get(`x-middleware-request-${mark}`),
+    listed: (response.headers.get("x-middleware-override-headers")?.split(",") ?? []).includes(mark),
+  });
+
+  it.each(["GET", "HEAD"])("허용 목록 경로의 %s에만 표시 1을 단다", async method => {
+    auth.user = { email: "owner@example.com" };
+    for (const path of ["/api/admin/style-dna", "/api/admin/analysis-credentials", "/api/admin/style-dna/generation-credentials"]) {
+      expect(carried(await send(path, method))).toEqual({ value: "1", listed: true });
+    }
+    expect([auth.getUser, auth.getSession]).toEqual([0, 3]);
+  });
+
+  it.each([
+    ["/api/admin/style-dna", "PUT"], ["/api/admin/style-dna/generation-credentials", "PUT"], ["/api/admin/style-dna", "POST"],
+    ["/api/admin/shorts-vault/projects", "GET"], ["/api/admin/render-queue", "GET"], ["/api/admin/style-dna/abc", "GET"],
+    ["/api/admin/style-dna/", "GET"], ["/admin/style-dna", "GET"], ["/api/jobs", "GET"], ["/login", "GET"],
+  ])("%s %s는 바깥에서 보낸 표시를 지우고 달지 않는다", async (path, method) => {
+    auth.user = { email: "owner@example.com" };
+    const response = await send(path, method, { [mark]: "1" });
+    expect(response.status).toBeLessThan(400);
+    expect(carried(response)).toEqual({ value: null, listed: false });
+  });
+
+  it("세션이 없으면 표시 없이 401", async () => {
+    const response = await send("/api/admin/style-dna", "GET", { [mark]: "1" });
+    expect(response.status).toBe(401);
+    expect(carried(response).value).toBeNull();
+  });
+});

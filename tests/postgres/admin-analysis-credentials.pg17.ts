@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Pool, type Client, type PoolConfig } from "pg";
 import sharp from "sharp";
@@ -194,7 +194,7 @@ type Call = (path: string, options?: { method?: string; actor?: 0 | 1 | null; bo
 
 async function runGenerationRuntime() {
   const { execFile, spawn } = await import("node:child_process");
-  const { createHash, createHmac, randomUUID } = await import("node:crypto");
+  const { createHash, randomUUID } = await import("node:crypto");
   const fs = await import("node:fs/promises");
   const { createServer: createHttpsServer } = await import("node:https");
   const { createServer: createNetServer } = await import("node:net");
@@ -301,18 +301,30 @@ async function runGenerationRuntime() {
     // 2) 합성 Auth(HTTPS)와 Next 사본(작업 트리를 git이 커밋할 모습 그대로, 임시 색인 사용).
     const authOrigin = `https://${authHost}`, publicKey = "sb_publishable_p202_fixture_only_key";
     const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    // BACKEND-IDLE-ROUTE-AUTH-1214: 운영 프로젝트처럼 ES256 비대칭 열쇠로 서명하고 공개 열쇠 주소를 준다(합성 열쇠, 실행마다 새로 만듦).
+    const signing = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwks = { keys: [{ ...signing.publicKey.export({ format: "jwk" }), kid: "p202-synthetic-kid", alg: "ES256", use: "sig" }] };
+    const es256 = (payload: Record<string, unknown>) => {
+      const raw = b64({ alg: "ES256", typ: "JWT", kid: "p202-synthetic-kid" }) + "." + b64(payload);
+      return raw + "." + sign("sha256", Buffer.from(raw), { key: signing.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url");
+    };
     const actors = users.map(user => {
       const now = Math.floor(Date.now() / 1000);
-      const raw = b64({ alg: "HS256", typ: "JWT" }) + "." + b64({ sub: user.id, iss: `${authOrigin}/auth/v1`, aud: "authenticated", role: "authenticated",
+      const token = es256({ sub: user.id, iss: `${authOrigin}/auth/v1`, aud: "authenticated", role: "authenticated",
         email: user.email, iat: now, exp: now + 3600 });
-      const token = raw + "." + createHmac("sha256", "p202-synthetic-only").update(raw).digest("base64url");
       const profile = { ...user, aud: "authenticated", role: "authenticated" };
       return { profile, token, cookie: `sb-${ref}-auth-token=base64-` + b64({ access_token: token, refresh_token: "synthetic", expires_at: now + 3600,
         expires_in: 3600, token_type: "bearer", user: profile }) };
     });
     // BACKEND-PROXY-ADMIN-API-SESSION-1213: 인증 서버 사용자 확인(getUser) 횟수를 센다.
-    let authUserCalls = 0;
+    let authUserCalls = 0, jwksCalls = 0;
     const auth = createHttpsServer({ cert, key: await fs.readFile(keyFile) }, (req, res) => {
+      if (req.url === "/auth/v1/.well-known/jwks.json") {
+        jwksCalls++;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(jwks));
+        return;
+      }
       if (req.url === "/auth/v1/user") authUserCalls++;
       const actor = req.url === "/auth/v1/user" && req.headers.apikey === publicKey ? actors.find(a => req.headers.authorization === `Bearer ${a.token}`) : undefined;
       res.writeHead(actor ? 200 : 401, { "content-type": "application/json" });
@@ -396,20 +408,41 @@ app.prepare().then(()=>require("node:http").createServer(app.getRequestHandler()
         // 바깥에서 보낸 가짜 값(59999.9)은 앞단이 지우고 잰 값으로 덮어쓰며, 로그인 안 한 요청에는 Server-Timing이 없다.
         {
           const timedPath = origin + "/api/admin/style-dna/generation-credentials", spoof = { "x-dream-proxy-auth-ms": "59999.9" };
-          const callsBefore = authUserCalls;
+          const callsBefore = authUserCalls, jwksBefore = jwksCalls;
           const owner = await fetch(timedPath, { redirect: "manual", headers: { cookie: actors[0].cookie, ...spoof } });
-          const ownerAuthCalls = authUserCalls - callsBefore;
+          const ownerAuthCalls = authUserCalls - callsBefore, ownerJwksCalls = jwksCalls - jwksBefore;
           const anonymous = await fetch(timedPath, { redirect: "manual", headers: spoof });
-          // 관리자 API는 앞단이 세션만 보고, 인증 서버 확인은 경로의 1회뿐이다. 세션 없는 요청은 인증 서버를 부르지 않는다.
-          assert.deepEqual([ownerAuthCalls, authUserCalls - callsBefore], [1, 1], "admin API getUser calls");
+          // 관리자 API는 앞단이 세션만 본다. 이 경로는 허용 목록의 읽기라서 경로도 getClaims로 서명만 검사한다
+          // (BACKEND-IDLE-ROUTE-AUTH-1214): 인증 서버 사용자 확인 0회, 공개 열쇠는 처음 한 번만. 세션 없는 요청도 인증 서버를 부르지 않는다.
+          assert.deepEqual([ownerAuthCalls, authUserCalls - callsBefore], [0, 0], "allowlisted admin read getUser calls");
+          // 이 Next 실행에서 이 경로의 첫 요청이라 공개 열쇠는 많아야 1번 가져온다(같은 실행의 뒤 요청은 보관값을 쓴다).
+          assert(ownerJwksCalls <= 1, "jwks fetched " + ownerJwksCalls);
+          // 허용 목록 밖 읽기(쇼츠 보관함 목록, 만료 행 purge)는 바깥에서 보낸 표시가 있어도 getUser를 1회 부른다.
+          const vaultBefore = authUserCalls;
+          const vault = await fetch(origin + "/api/admin/shorts-vault/projects", { redirect: "manual",
+            headers: { cookie: actors[0].cookie, "x-dream-admin-read-claims": "1" } });
+          await vault.arrayBuffer();
+          assert.deepEqual([authUserCalls - vaultBefore, [401, 403].includes(vault.status)], [1, false], "non-allowlisted read keeps getUser");
+          // 서명이 맞지 않는 토큰(본문 바꿔치기)은 허용 목록 읽기에서 401이고 인증 서버도 부르지 않는다.
+          const [head, , signature] = actors[0].token.split(".");
+          const forged = `${head}.${b64({ ...JSON.parse(Buffer.from(actors[0].token.split(".")[1], "base64url").toString()), email: actors[1].profile.email })}.${signature}`;
+          const [cookieName, cookieValue] = actors[0].cookie.split("=base64-");
+          const forgedCookie = `${cookieName}=base64-` + b64({ ...JSON.parse(Buffer.from(cookieValue, "base64url").toString()), access_token: forged });
+          assert(forged !== actors[0].token && forgedCookie !== actors[0].cookie, "forged cookie built");
+          const forgedBefore = authUserCalls;
+          const forgedResponse = await fetch(timedPath, { redirect: "manual", headers: { cookie: forgedCookie } });
+          const forgedBody = await forgedResponse.text();
+          assert.deepEqual([forgedResponse.status, authUserCalls - forgedBefore], [401, 0], "forged signature rejected: " + forgedBody + " " + logs.slice(-1500));
           await Promise.all([owner.arrayBuffer(), anonymous.arrayBuffer()]);
           const timing = owner.headers.get("server-timing") ?? "";
           const proxyAuth = timing.match(/(?:^|, )proxy-auth;dur=(\d+\.\d)(?:, |$)/)?.[1];
           assert(![401, 403].includes(owner.status), "proxy timing owner status " + owner.status);
+          // 인증 서버를 부르지 않고도 경로가 실제로 허용 관리자로 판정했다(verified일 때만 auth;desc=verified가 실린다).
+          assert(/(?:^|, )auth;dur=\d+(?:\.\d+)?;desc=verified(?:, |$)/.test(timing), "claims path not verified: " + timing);
           assert(proxyAuth && proxyAuth !== "59999.9" && Number(proxyAuth) >= 0, "proxy-auth missing or spoofed: " + timing);
           assert.deepEqual([anonymous.status, anonymous.headers.get("server-timing")], [401, null]);
           console.log(JSON.stringify({ check: "proxy-auth-timing", stage: "http", owner: owner.status, proxyAuth: Number(proxyAuth),
-            order: timing.split(", ").map(item => item.split(";")[0]), anonymous: anonymous.status, spoofIgnored: true, ownerAuthCalls }));
+            order: timing.split(", ").map(item => item.split(";")[0]), anonymous: anonymous.status, spoofIgnored: true, ownerAuthCalls, ownerJwksCalls, vaultAuthCalls: 1, forged: forgedResponse.status }));
         }
         await verify(call);
         for (const key of seedreamKeys) assert(!logs.includes(key), "key in Next output");
@@ -1315,7 +1348,7 @@ globalThis.fetch=async(input,init)=>{
   if(url.origin==="https://generativelanguage.googleapis.com"&&/^\\/v1beta\\/models\\/[^:]+$/.test(url.pathname)&&request.method==="GET"){
     log({kind:"google",key:keyOf(request)});const model=url.pathname.split("/").pop();return Response.json({name:"models/"+model,supportedGenerationMethods:["generateContent"]});
   }
-  if(url.origin!==setup.authOrigin||url.pathname!=="/auth/v1/user"||request.method!=="GET"){log({kind:"refused",origin:url.origin});throw new Error("Outbound fetch refused by the synthetic transport");}
+  if(url.origin!==setup.authOrigin||!["/auth/v1/user","/auth/v1/.well-known/jwks.json"].includes(url.pathname)||request.method!=="GET"){log({kind:"refused",origin:url.origin});throw new Error("Outbound fetch refused by the synthetic transport");}
   return await new Promise((resolve,reject)=>{
     const outgoing=https.request({hostname:"127.0.0.1",port:setup.authPort,servername:url.hostname,path:url.pathname,method:"GET",
       ca:fs.readFileSync(setup.cert),rejectUnauthorized:true,agent:false,headers:Object.fromEntries(request.headers)},response=>{

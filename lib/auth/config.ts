@@ -26,6 +26,22 @@ export function isAllowedEmail(email: string | null | undefined, env: Env = proc
   return !!email && allowedEmails(env).has(email.trim().toLowerCase());
 }
 
+// BACKEND-IDLE-ROUTE-AUTH-1214(주인님 B안): 부작용 없는 관리자 읽기 경로만 서버 안 서명 검사(getClaims)로 확인한다.
+// 경로마다 GET 처리와 저장소 질의를 대조해 SELECT만 하는 곳만 정확한 경로로 적는다. 목록에 없는 경로·다른 메서드는 getUser 그대로다.
+// 빠진 예: 쇼츠 보관함 GET(만료 행 purge), render-queue GET(개발 문서 겸용), Style DNA 단건·미디어·시험 이미지, 오디오·devkit·게시.
+// 표시 머리글은 proxy가 바깥 값을 지운 뒤 이 목록에 맞을 때만 단다. 머리글이 없으면(앞단 없는 직접 호출 포함) getUser로 확인한다.
+export const ADMIN_READ_CLAIMS_HEADER = "x-dream-admin-read-claims";
+const ADMIN_READ_CLAIMS_PATHS: ReadonlySet<string> = new Set([
+  "/api/admin/analysis-credentials",
+  "/api/admin/style-dna",
+  "/api/admin/style-dna/generation-credentials",
+  "/api/admin/style-dna/engine-credentials",
+  "/api/admin/youtube-credentials",
+]);
+export function isAdminReadClaimsRequest(method: string, pathname: string) {
+  return (method === "GET" || method === "HEAD") && ADMIN_READ_CLAIMS_PATHS.has(pathname);
+}
+
 // 로그인 설정이 빠져 있으면 모든 요청을 막는다(열어 두지 않음).
 export function authReady(env: Env = process.env) {
   return !!supabasePublicConfig(env) && allowedEmails(env).size > 0;
