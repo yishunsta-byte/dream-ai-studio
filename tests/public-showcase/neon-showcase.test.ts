@@ -310,8 +310,7 @@ describe("디자인 9299c2d: 뮤직 컬렉션 목적지", () => {
     const labelled = section?.match(/aria-labelledby="([^"]+)"/)?.[1];
     expect(html).toMatch(new RegExp(`<h2 id="${labelled}">뮤직 컬렉션</h2>`));
     expect(html).toContain("<p>한 장의 커버, 무한한 상상.</p>");
-    // 주 메뉴 마지막은 공개 분석 결과 페이지로 가는 일반 링크 하나다.
-    expect([...nav.matchAll(/<a\b[^>]*href="([^"#][^"]*)"[^>]*>([^<]*)<\/a>/g)].map((match) => [match[1], match[2]])).toEqual([["/analysis-results", "분석 결과"]]);
+    expect([...nav.matchAll(/<a\b[^>]*href="([^"#][^"]*)"[^>]*>([^<]*)<\/a>/g)].map((match) => [match[1], match[2]])).toEqual([["/analysis-results", "분석 결과"], ["/contents", "공개 콘텐츠"]]);
     expect(nav).not.toContain(">크리에이터<");
     const footer = html.match(/<footer\b[\s\S]*?<\/footer>/)?.[0] ?? "";
     expect(footer).toMatch(/<a\b[^>]*href="\/login"[^>]*>크리에이터 로그인 ↗<\/a>/);

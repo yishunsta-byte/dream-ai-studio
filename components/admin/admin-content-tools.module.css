@@ -1,0 +1,52 @@
+.page {
+  display: grid;
+  gap: 1.25rem;
+  width: min(100%, 72rem);
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+.page :is(h1, h2, p) { margin: 0; }
+.page h1 { font-size: clamp(1.5rem, 3vw, 2rem); }
+.page h2 { font-size: 1.05rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; align-items: start; }
+.tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.tabs button {
+  border: 1px solid var(--line, #3a3446);
+  border-radius: .5rem;
+  padding: .55rem .75rem;
+  color: inherit;
+  background: var(--bg-surface, #171622);
+  font: inherit;
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] { border-color: var(--line-focus, #ff8add); color: var(--fg-strong); }
+.tabs button:focus-visible { outline: 2px solid var(--line-focus, #ff8add); outline-offset: 2px; }
+.card {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--line, #3a3446);
+  border-radius: .75rem;
+  background: var(--panel, #171622);
+  overflow-wrap: anywhere;
+}
+.form { display: grid; gap: .75rem; }
+.form label { display: grid; gap: .35rem; }
+.form :is(input:not([type=checkbox]), textarea, select) {
+  width: 100%;
+  color: inherit;
+  background: var(--bg, #0d0c15);
+  border: 1px solid var(--line, #3a3446);
+  border-radius: .45rem;
+  padding: .55rem .65rem;
+  font: inherit;
+}
+.form :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent, #ff8add); outline-offset: 2px; }
+.form textarea { min-height: 5rem; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.launch { width: fit-content; color: var(--accent, #ff8add); text-decoration: underline; }
+.form button { justify-self: start; }
+.form label.check { display: flex; align-items: baseline; }
+.media { display: block; width: 100%; max-height: 24rem; object-fit: contain; border-radius: .4rem; }
+.card p { white-space: pre-wrap; }

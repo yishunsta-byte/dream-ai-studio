@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 
 function markup(projects: AdminProjects, review: PublicationList) {
   return renderToStaticMarkup(createElement(AdminHub, {
-    email: "admin@example.invalid", projects, home: createElement(AdminOperationsHome, { publications: review }), review: createElement(PublicationHttpQueue, { initial: review }),
+    email: "admin@example.invalid", projects, home: createElement(AdminOperationsHome), review: createElement(PublicationHttpQueue, { initial: review }),
   }));
 }
 
@@ -20,7 +20,7 @@ describe("admin hub information architecture", () => {
     const html = markup({ kind: "unlinked" }, { kind: "closed" });
     const nav = html.match(/<nav\b[^>]*aria-label="관리 메뉴"[\s\S]*?<\/nav>/)?.[0];
     expect(nav).toBeDefined();
-    const operations = ["admin-image-analysis", "admin-music-analysis", "admin-shorts-analysis", "admin-project-list", "admin-review", "admin-render-queue", "admin-account", "admin-operations-availability", "admin-manual"];
+    const operations = ["admin-image-analysis", "admin-music-analysis", "admin-shorts-analysis", "admin-project-list", "admin-review", "admin-account", "admin-operations-availability", "admin-manual"];
     expect([...nav!.matchAll(/href="#([^"]+)"/g)].map((match) => match[1])).toEqual(operations);
     expect(html).toContain('<h1 class="sr-only">관리 화면</h1>');
     expect(nav).not.toContain("콘텐츠 분석기");

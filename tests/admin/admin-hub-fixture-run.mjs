@@ -20,7 +20,7 @@ import {AdminStyleDnaWorkflow} from "@/components/admin/admin-style-dna-workflow
 const account = "hub-fixture@example.invalid";
 // 실제 /admin 페이지처럼 .console(관리 화면 어두운 색 변수) 안에 그린다. ?theme=light면 감싸지 않아 앱 기본(밝은) 변수로 대조한다.
 const light = typeof location !== "undefined" && new URLSearchParams(location.search).get("theme") === "light";
-const hub=<AdminHub email={account} projects={{kind:"unlinked"}} home={<AdminOperationsHome publications={{kind:"closed"}}/>} review={<PublicationHttpQueue initial={{kind:"closed"}}/>}/>;
+const hub=<AdminHub email={account} projects={{kind:"unlinked"}} home={<AdminOperationsHome />} review={<PublicationHttpQueue initial={{kind:"closed"}}/>}/>;
 // P1-06 원본 Style DNA 전체 화면(/admin/style-dna 페이지 본문): ?page=style-dna. 실제 페이지처럼 공통 세션 경계 안에 그린다.
 const pageName = () => typeof location !== "undefined" ? new URLSearchParams(location.search).get("page") : (globalThis as {__fixturePage?:string}).__fixturePage ?? null;
 // ?page=style-dna-panel: 같은 작업 화면을 c7886a1 관리자 칸(#admin-style-dna) 모양으로 그린다(c7886a1 Style DNA 시험을 그대로 다시 쓰는 용도).

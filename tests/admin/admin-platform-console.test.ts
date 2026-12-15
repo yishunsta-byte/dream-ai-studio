@@ -97,7 +97,7 @@ describe("P1-00 3안 상단 분석 세 버튼", () => {
     for (const id of ["admin-image-analysis", "admin-music-analysis", "admin-shorts-analysis"]) {
       expect(nav).toMatch(new RegExp(`href="#${id}"[^>]*data-analysis="true"`));
     }
-    for (const id of ["admin-project-list", "admin-review", "admin-render-queue", "admin-account", "admin-operations-availability", "admin-manual"]) {
+    for (const id of ["admin-project-list", "admin-review", "admin-account", "admin-operations-availability", "admin-manual"]) {
       expect(nav).toMatch(new RegExp(`href="#${id}"(?![^>]*data-analysis)`));
     }
     const css = read("components/admin/admin.module.css");
