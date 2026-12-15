@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { IconName } from "@/components/ui/Icon";
 import { useSessionBoundary } from "@/components/auth/session-boundary";
 import styles from "./admin.module.css";
-import { apiPlatformLabel, devkitPath, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
+import { apiPlatformLabel, contentManagementPath, snsBlogPath, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
 
 // 이전 이미지 북마크는 독립 Style DNA 화면으로, 상단 이미지 분석 메뉴는 관리자 본문의 작업실로 연결한다.
 export const analysisPrograms = [
@@ -28,7 +28,6 @@ const operations = [
   { ...analysisPrograms[2], emoji: "🎬" },
   { id: "admin-project-list", label: "내 프로젝트", emoji: "📁" },
   { id: "admin-review", label: "완성본 검수·게시", emoji: "✅" },
-  { id: "admin-render-queue", label: "렌더 대기열", emoji: "⏳" },
   { id: accountSettingsId, label: apiPlatformLabel, emoji: "🔑" },
   { id: "admin-operations-availability", label: "운영 연결 범위", emoji: "🔗" },
   { id: "admin-manual", label: "사용매뉴얼", emoji: "📘" },
@@ -90,7 +89,7 @@ export function useAdminSection() {
 }
 
 // 관리자 본문 밖 독립 화면(개발 문서 관리·배포키트 운영). 독립 화면에서는 해시 칸 링크에 "/admin"을 붙이고 칸 선택 표시를 끈다.
-export type AdminStandalonePage = "dev-docs" | "devkit";
+export type AdminStandalonePage = "dev-docs" | "sns-blog" | "contents";
 export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
   const standalone = page !== undefined;
   const hash = useSyncExternalStore(subscribeLocation, browserHash, serverHash);
@@ -223,8 +222,8 @@ export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
           <span className={styles.navEmoji} data-emoji={emoji} aria-hidden="true" />{label}
         </a>
       </li>)}
-      {/* DEVKIT-ADMIN-FRONT-1210: 펼침 메뉴 없이 링크 하나. 키트 네 개는 /admin/devkit 안 카드로 나눈다. */}
-      <li><Link href={devkitPath} aria-current={page === "devkit" ? "page" : undefined} prefetch={false}>배포키트 운영</Link></li>
+      <li><Link href={contentManagementPath} aria-current={page === "contents" ? "page" : undefined} prefetch={false}>콘텐츠 관리</Link></li>
+      <li><Link href={snsBlogPath} className={styles.snsNav} aria-current={page === "sns-blog" ? "page" : undefined} prefetch={false}>SNS/블로그</Link></li>
       <li><Link href="/admin/dev-docs" aria-current={page === "dev-docs" ? "page" : undefined} prefetch={false}>개발 문서 관리</Link></li>
     </ul>
   </nav>;

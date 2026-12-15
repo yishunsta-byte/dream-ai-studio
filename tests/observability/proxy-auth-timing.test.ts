@@ -112,7 +112,7 @@ describe("관리자 API는 앞단 getUser 없이 세션만 본다(BACKEND-PROXY-
   });
 
   it("세션이 없으면 앞단에서 401 JSON, 넘기지 않는다", async () => {
-    const response = await call("/api/admin/devkit/sites", { [proxyAuthTimingHeader]: "5.0" });
+    const response = await call("/api/admin/contents", { [proxyAuthTimingHeader]: "5.0" });
     expect(response.status).toBe(401);
     expect(await response.json()).toMatchObject({ code: "AUTH_REQUIRED" });
     expect(response.headers.get("cache-control")).toBe("no-store");

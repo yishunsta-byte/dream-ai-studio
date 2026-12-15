@@ -36,7 +36,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   return <SessionBoundary account={account}>
     <ShortsTabGuard />
     <div className={styles.console}>
-      <AdminHub email={account} projects={projects} home={<AdminOperationsHome publications={publications} />}
+      <AdminHub email={account} projects={projects} home={<AdminOperationsHome />}
         review={<PublicationHttpQueue initial={publications} />} />
     </div>
   </SessionBoundary>;

@@ -366,7 +366,7 @@ try{
  for(const [width,height,scale] of [[320,360,2],[1280,900,2]]){
   await open(width,height,scale);
   const focus=[];
-  for(const id of [imageId,musicId,shortsId,"admin-project-list","admin-review","admin-render-queue",settingsId,operationsId,manualId]){
+  for(const id of [imageId,musicId,shortsId,"admin-project-list","admin-review",settingsId,operationsId,manualId]){
     focus.push(await move(id));
   }
   await page.evaluate(()=>history.back());

@@ -17,7 +17,7 @@ import styles from "@/components/admin/admin.module.css";
 import "@/app/globals.css";
 const account = "premiere-fixture@example.invalid";
 const application=<div className={styles.console}>
-  <AdminHub email={account} projects={{kind:"unlinked"}} home={<AdminOperationsHome publications={{kind:"closed"}}/>} review={<PublicationHttpQueue initial={{kind:"closed"}}/>}/>
+  <AdminHub email={account} projects={{kind:"unlinked"}} home={<AdminOperationsHome />} review={<PublicationHttpQueue initial={{kind:"closed"}}/>}/>
 </div>;
 `;
 const transport=`

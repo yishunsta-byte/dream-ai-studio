@@ -224,7 +224,7 @@ describe("T297 화면·라우트 소스", () => {
     expect(page.indexOf("createAdminPublicationHttp({ resolveAuth: getRenderAuth }).list()")).toBeGreaterThan(page.indexOf('if (auth.kind === "denied")'));
     // P1-00 관리자 헤더: 머리·본문 보호는 AdminHub 안으로 옮겼다. 페이지는 같은 세션 경계 안에서 첫 목록을 큐로 넘기고,
     // AdminHub는 main 안 ProtectedContent로 게시 큐(review)를 포함한 본문 전체를 감싼다.
-    expect(page).toMatch(/<SessionBoundary account=\{account\}>\s*<ShortsTabGuard \/>\s*<div className=\{styles\.console\}>\s*<AdminHub email=\{account\} projects=\{projects\} home=\{<AdminOperationsHome publications=\{publications\} \/>\}\s*review=\{<PublicationHttpQueue initial=\{publications\} \/>\} \/>/);
+    expect(page).toMatch(/<SessionBoundary account=\{account\}>\s*<ShortsTabGuard \/>\s*<div className=\{styles\.console\}>\s*<AdminHub email=\{account\} projects=\{projects\} home=\{<AdminOperationsHome \/>\}\s*review=\{<PublicationHttpQueue initial=\{publications\} \/>\} \/>/);
     const hub = readFileSync("components/admin/admin-hub.tsx", "utf8");
     expect(hub).toMatch(/<main id="main-content" className="content">\s*<h1 className="sr-only">관리 화면<\/h1>\s*<ProtectedContent>\s*<div className=\{styles\.sections\}>/);
     const body = hub.slice(hub.indexOf("<ProtectedContent>"), hub.indexOf("</ProtectedContent>"));

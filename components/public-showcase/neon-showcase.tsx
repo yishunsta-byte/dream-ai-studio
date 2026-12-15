@@ -313,6 +313,7 @@ export function NeonShowcase({ works, status = "ready", onRetry, featuredId, col
           <a href={`#${ids.collection}`} onClick={(event) => { event.preventDefault(); moveTo(ids.collection); }}>뮤직 컬렉션</a>
           {/* 공개 승인된 콘텐츠 분석 결과(별도 페이지). 새 문서로 연다. */}
           <a href="/analysis-results">분석 결과</a>
+          <a href="/contents">공개 콘텐츠</a>
         </nav>
         <div className={styles.search}>
           <label className={styles.srOnly} htmlFor={ids.search}>공개 작품 또는 크리에이터 검색</label>

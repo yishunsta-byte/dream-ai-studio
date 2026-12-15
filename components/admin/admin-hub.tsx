@@ -9,7 +9,6 @@ import { AdminManual } from "./admin-manual";
 import { AdminHeader } from "./admin-header";
 import { apiPlatformLabel, homeSectionId, imageShareSection, styleDnaPath } from "./admin-paths";
 import { AdminPremierePrograms, ShortsAccount } from "./admin-premiere-programs";
-import { AdminRenderQueue } from "./admin-render-queue";
 import styles from "./admin.module.css";
 
 const unavailable = [
@@ -21,7 +20,6 @@ const unavailable = [
   { title: "서비스 상태", detail: "작업 처리기 응답과 파일 저장소 점검" },
 ] as const;
 
-/** home: 관리자 홈 2안(운영 현황) 내용. review처럼 페이지가 같은 인증 뒤 읽은 첫 목록으로 만들어 넘긴다. */
 export function AdminHub({ email, projects, review, home }: { email: string; projects: AdminProjects; review: ReactNode; home: ReactNode }) {
   return <div className={styles.workspace} data-admin-workspace>
     <AdminHeader email={email} />
@@ -45,10 +43,6 @@ export function AdminHub({ email, projects, review, home }: { email: string; pro
             </nav>
             {review}
           </div>
-
-          <section id="admin-render-queue" tabIndex={-1} aria-labelledby="admin-render-queue-heading" className={`${styles.target} ${styles.section}`}>
-            <AdminRenderQueue />
-          </section>
 
           <section id="admin-account" tabIndex={-1} aria-labelledby="admin-menu" className={`${styles.target} ${styles.section}`}>
             <h2 id="admin-menu" tabIndex={-1}>{apiPlatformLabel}</h2>

@@ -126,16 +126,13 @@ const referenceRoutes = ["admin/reference-analysis", "admin/reference-publicatio
   // P1-07 운영 이식: 오디오 분석·보호 업로드 경로.
   "admin/audio-analysis", "admin/audio-uploads", "admin/audio-uploads/[id]", "admin/audio-uploads/[id]/chunks"];
 const guardedRoutes = [
-  "admin/analysis-credentials", "admin/analysis-credentials/test", "admin/publications", "admin/render-queue", ...referenceRoutes,
+  "admin/contents", "admin/analysis-credentials", "admin/analysis-credentials/test", "admin/publications", "admin/render-queue", ...referenceRoutes,
   "admin/shorts-search", "admin/youtube-credentials",
   "admin/shorts-metadata-analysis", "admin/shorts-ideas", "admin/shorts-script", "admin/shorts-scene-prompt", "admin/shorts-bgm-prompt",
   "admin/shorts-vault/prompts", "admin/shorts-vault/prompts/[id]", "admin/shorts-vault/prompts/search",
   "admin/shorts-vault/projects", "admin/shorts-vault/projects/[id]",
   "admin/style-dna", "admin/style-dna/[id]", "admin/style-dna/[id]/media/[media]", "admin/style-dna/[id]/refine",
   "admin/style-dna/[id]/test-image", "admin/style-dna/engine-credentials", "admin/style-dna/generation-credentials",
-  // DEVKIT-ADMIN: 배포키트 연결·상태·백업·복원(자체 관리자 검사, Style DNA와 같은 방식).
-  "admin/devkit/sites", "admin/devkit/sites/[kit]", "admin/devkit/sites/[kit]/check", "admin/devkit/sites/[kit]/backup",
-  "admin/devkit/sites/[kit]/restore",
   "assets/[id]", "assets/link", "assets/upload", "auth/logout", "auth/session",
   "backups/configuration", "backups", "characters", "exports/[id]", "jobs",
   "library/archive", "projects/[id]/finishing", "projects/[id]/production",
