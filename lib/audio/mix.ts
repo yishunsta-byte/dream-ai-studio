@@ -91,7 +91,8 @@ export function checkSecondPass(stats:LoudnessStats,current:{mixSha256:string;ff
 // Copies `from` to a new file `to` while hashing what is copied; returns the hash.
 async function copyHashed(from:string,to:string,stop:Stop){
   const hash=createHash("sha256");let size=0;
-  try{await pipeline(createReadStream(from),async function*(source){for await(const chunk of source){hash.update(chunk as Buffer);size+=(chunk as Buffer).length;yield chunk;}},createWriteStream(to,{flags:"wx"}),{signal:stepSignal(stop)});}
+  // the stop check comes before the streams: once opened they have no error handler until pipeline takes them
+  try{const signal=stepSignal(stop);await pipeline(createReadStream(from),async function*(source){for await(const chunk of source){hash.update(chunk as Buffer);size+=(chunk as Buffer).length;yield chunk;}},createWriteStream(to,{flags:"wx"}),{signal});}
   catch(error){if((error as NodeJS.ErrnoException).code==="ENOENT"&&!existsSync(from))throw Object.assign(new AudioError("SOURCE_CHANGED","파일을 찾지 못했어요."),{missing:true});throw ended(error,stop);}
   return {sha256:hash.digest("hex"),sizeBytes:size};
 }
@@ -216,7 +217,7 @@ export async function mixAudio(input:unknown,options:MixOptions={}):Promise<MixR
     if(existsSync(request.outputPath))throw new AudioError("OUTPUT_EXISTS","결과 파일이 이미 있어요. 덮어쓰지 않아요.");
     const candidate=join(dirname(request.outputPath),`.${basename(request.outputPath)}.${randomBytes(8).toString("hex")}.part`);
     try{closeSync(openSync(candidate,"wx"));}catch(error){throw fsFailure(error);}staging=candidate;// created by this call: ours to remove
-    try{await pipeline(createReadStream(outPath),createWriteStream(staging,{flags:"r+"}),{signal:stepSignal(stop)});}catch(error){throw ended(error,stop);}
+    try{const stepStop=stepSignal(stop);await pipeline(createReadStream(outPath),createWriteStream(staging,{flags:"r+"}),{signal:stepStop});}catch(error){throw ended(error,stop);}
     const staged=await hashFile(staging,stop);if(staged.sha256!==out.sha256||staged.sizeBytes!==out.sizeBytes)throw new AudioError("OUTPUT_INVALID","결과 파일을 옮기는 중 내용이 달라졌어요.");
     if((await hashFile(ffmpeg,stop)).sha256!==tool.sha256||(await hashFile(ffprobe,stop)).sha256!==tool.ffprobeSha256)throw new AudioError("TOOL_CHANGED","소리 처리 도구가 처리 중에 달라졌어요.");
     gate(stop);// nothing awaits between this check and the commit

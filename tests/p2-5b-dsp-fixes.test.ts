@@ -13,17 +13,19 @@ import { dirname, join, sep } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only",()=>({}));
 // Fault injection for the publish staging file only (paths ending in ".part"); every other file use is real.
-const faults=vi.hoisted(()=>({write:null as null|string,read:null as null|string,rm:null as null|RegExp,hide:false}));
+const faults=vi.hoisted(()=>({write:null as null|string,read:null as null|string,rm:null as null|RegExp,hide:false,opened:[] as string[],staged:null as null|(()=>void)}));
 vi.mock("node:fs",async original=>{const fs=await original<typeof import("node:fs")>();
   return {...fs,
+    // faults.staged runs once the empty staging file exists, right before the publish copy
+    openSync:(path:string,flags?:string)=>{const fd=fs.openSync(path,flags as never);if(faults.staged&&String(path).endsWith(".part"))faults.staged();return fd;},
     // a lasting EBUSY for removals of names matching faults.rm (the work folder or the staging file)
     // with faults.hide the same names also look absent to existsSync (a removal error followed by a false "gone")
     existsSync:(path:string)=>{if(faults.rm&&faults.hide&&faults.rm.test(String(path).replaceAll("\\","/").split("/").pop()!))return false;return fs.existsSync(path);},
     rmSync:(path:string,options?:object)=>{if(faults.rm&&faults.rm.test(String(path).replaceAll("\\","/").split("/").pop()!))throw Object.assign(new Error("injected busy"),{code:"EBUSY"});return fs.rmSync(path,options as never);},
-    createWriteStream:(path:string,options?:object)=>{const stream=fs.createWriteStream(path,options as never);
+    createWriteStream:(path:string,options?:object)=>{faults.opened.push(String(path));const stream=fs.createWriteStream(path,options as never);
       if(faults.write&&String(path).endsWith(".part")){const code=faults.write;stream._write=(_chunk,_encoding,done)=>{fs.appendFileSync(path,"PARTIAL-AUDIO");done(Object.assign(new Error("injected"),{code}));};}
       return stream;},
-    createReadStream:(path:string,options?:object)=>{const stream=fs.createReadStream(path,options as never);
+    createReadStream:(path:string,options?:object)=>{faults.opened.push(String(path));const stream=fs.createReadStream(path,options as never);
       if(faults.read&&String(path).endsWith(".part")){const code=faults.read;stream._read=()=>{stream.destroy(Object.assign(new Error("injected"),{code}));};}
       return stream;}};});
 import { mixAudio, type MixOptions, type ProcessedMix } from "@/lib/audio/mix";
@@ -35,7 +37,7 @@ let root:string,installed:{ffmpeg:string;ffprobe:string};
 const fileSha=(file:string)=>createHash("sha256").update(readFileSync(file)).digest("hex");
 beforeAll(()=>{installed={ffmpeg:fileSha(ffmpeg),ffprobe:fileSha(ffprobe)};});
 afterAll(()=>{expect({ffmpeg:fileSha(ffmpeg),ffprobe:fileSha(ffprobe)},"installed tools must stay unchanged").toEqual(installed);});
-beforeEach(()=>{root=realpathSync(mkdtempSync(join(tmpdir(),"dream-t138-")));faults.write=null;faults.read=null;faults.rm=null;faults.hide=false;});
+beforeEach(()=>{root=realpathSync(mkdtempSync(join(tmpdir(),"dream-t138-")));faults.staged=null;faults.write=null;faults.read=null;faults.rm=null;faults.hide=false;});
 afterEach(()=>{faults.write=null;faults.read=null;faults.rm=null;faults.hide=false;if(dirname(realpathSync(root))!==realpathSync(tmpdir()))throw new Error("Temporary boundary rejected");
   for(const name of readdirSync(root))if(name.endsWith(".exe"))try{chmodSync(join(root,name),0o666);}catch{/* removed below */}
   rmSync(root,{recursive:true,force:true,maxRetries:3});});
@@ -142,6 +144,19 @@ describe("F135-3 마지막 측정 뒤 취소·기한",()=>{
     const a=id(),value=request(150,{[a]:tone("a.wav",6)}),controller=new AbortController();
     const result=await mixAudio(value,{signal:controller.signal,link:(from,to)=>{realFs.linkSync(from,to);controller.abort();}}) as ProcessedMix;
     expect(result.accepted).toBe(true);expect(sha(value.outputPath)).toBe(result.output.sha256);expect(left()).toEqual([]);
+  },120000);
+  for(const why of ["TIMEOUT","CANCELED"] as const)it(`복사를 시작하기 전에 이미 멈춰야 하면(${why}) 파일을 열지 않는다`,async()=>{
+    const a=id(),value=request(150,{[a]:tone("a.wav",6)}),controller=new AbortController();faults.opened=[];
+    // the stop comes after the work folder is made and before the first copy
+    const onWork=()=>{if(why==="CANCELED")return controller.abort();const until=Date.now()+60;while(Date.now()<until);};
+    await expect(mixAudio(value,{timeoutMs:why==="TIMEOUT"?20:undefined,signal:controller.signal,onWork})).rejects.toMatchObject({code:why});
+    expect(faults.opened).toEqual([]);expect(left()).toEqual([]);
+  },60000);
+  it("게시 복사를 시작하기 직전에 취소되면 임시 게시 파일을 스트림으로 열지 않고 CANCELED, 남은 것 없음",async()=>{
+    const a=id(),value=request(150,{[a]:tone("a.wav",6)}),controller=new AbortController();let staged=0;
+    faults.staged=()=>{staged++;faults.opened=[];controller.abort();};
+    await expect(mixAudio(value,{signal:controller.signal})).rejects.toMatchObject({code:"CANCELED"});
+    expect(staged).toBe(1);expect(faults.opened).toEqual([]);expect(existsSync(value.outputPath)).toBe(false);expect(left()).toEqual([]);
   },120000);
   it("큰 원본 복사 중 기한이 지나면 TIMEOUT, 작업 폴더 없음",async()=>{
     const a=id(),big=source("big.wav","anoisesrc=d=600:c=white:r=48000:a=0.1"),value=request(600*30,{[a]:big});
