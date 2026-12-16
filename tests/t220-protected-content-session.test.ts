@@ -85,7 +85,12 @@ describe("연결 inventory(정적)", () => {
     const headerUsers = Object.keys(import.meta.glob(["../app/**/*.tsx", "../components/**/*.tsx"]))
       .map((path) => path.replace("../", ""))
       .filter((path) => path !== "components/admin/admin-header.tsx" && /<AdminHeader\b/.test(read(path)));
-    expect(headerUsers.sort()).toEqual(["components/admin/admin-dev-docs.tsx", "components/admin/admin-devkit.tsx", "components/admin/admin-hub.tsx"]);
+    expect(headerUsers.sort()).toEqual(["components/admin/admin-dev-docs.tsx", "components/admin/admin-hub.tsx", "components/admin/admin-standalone.tsx"]);
+    // 콘텐츠 관리·SNS/블로그: 공용 틀이 로그인 확인 뒤에만 경계를 열고, 헤더 바로 뒤 main 안을 ProtectedContent로 가린다.
+    const standalone = read("components/admin/admin-standalone.tsx");
+    expect(standalone).toMatch(/if \(auth\.kind === "denied"\) \{[\s\S]*redirect\([\s\S]*return <SessionBoundary account=\{auth\.email\}>/);
+    expect(standalone).toMatch(/<AdminHeader email=\{auth\.email\} page=\{page\} \/>\s*<main id="main-content" className="content"><ProtectedContent>\{children\(auth\.email\)\}<\/ProtectedContent><\/main>/);
+    for (const path of ["app/admin/contents/page.tsx", "app/admin/sns-blog/page.tsx"]) expect(read(path), path).toMatch(/return <AdminStandalone path=/);
     expect(read("app/admin/page.tsx")).toMatch(/<SessionBoundary account=\{account\}>\s*<ShortsTabGuard \/>\s*<div className=\{styles\.console\}>\s*<AdminHub /);
     const hub = read("components/admin/admin-hub.tsx");
     expect(hub).toMatch(/<ProtectedContent>[^]*<ShortsAccount account=\{email\}><AdminPremierePrograms \/><\/ShortsAccount>/);

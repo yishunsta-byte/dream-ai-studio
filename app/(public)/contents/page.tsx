@@ -30,7 +30,9 @@ export default async function PublishedContentsPage({ searchParams }: { searchPa
   const page = Number.isInteger(requested) && requested > 0 && requested <= 10000 ? requested - 1 : 0;
   const items = await readPublishedContents(page);
   return <main id="main-content" className={styles.page}>
-    <Link href="/" className={styles.launch}>Dream AI Studio 홈</Link>
+    {/* 공개 홈은 항상 새 문서로 연다(T-255-F1, 철회 즉시 반영). */}
+    {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- 의도한 전체 문서 이동 */}
+    <a href="/" className={styles.launch}>Dream AI Studio 홈</a>
     <h1>공개 콘텐츠</h1>
     {items === null && <p>콘텐츠 목록에 연결할 수 없어요. 잠시 뒤 다시 확인해 주세요.</p>}
     {items?.length === 0 && <p>{page === 0 ? "공개된 콘텐츠가 아직 없어요." : "이 페이지에 콘텐츠가 없어요."}</p>}
