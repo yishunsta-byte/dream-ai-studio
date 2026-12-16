@@ -45,8 +45,23 @@
 .form :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent, #ff8add); outline-offset: 2px; }
 .form textarea { min-height: 5rem; resize: vertical; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-.launch { width: fit-content; color: var(--accent, #ff8add); text-decoration: underline; }
+.launch { width: fit-content; color: var(--line-focus, #ff8add); text-decoration: underline; }
 .form button { justify-self: start; }
 .form label.check { display: flex; align-items: baseline; }
 .media { display: block; width: 100%; max-height: 24rem; object-fit: contain; border-radius: .4rem; }
 .card p { white-space: pre-wrap; }
+
+/* FRONT-SNS-ORIGINAL-EMBED-1216: 탭 안에 띄우는 원본 프로그램 화면. */
+.wide { width: min(100%, 110rem); padding: clamp(.75rem, 2vw, 2rem); }
+.wide > * { min-width: 0; }
+.programHead { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+.address > summary { width: fit-content; min-height: 44px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.address > summary:focus-visible { outline: 2px solid var(--accent, #ff8add); outline-offset: 2px; }
+.notice { padding: .65rem .8rem; border: 1px solid var(--st-warning-line, #8a6a1f); border-radius: .45rem; color: var(--st-warning-fg, inherit); }
+.hint { font-size: .9rem; color: var(--fg-muted, inherit); }
+.frame { display: block; width: 100%; height: max(36rem, calc(100dvh - 12rem)); border: 1px solid var(--line, #3a3446); border-radius: .45rem; background: #fff; }
+/* 좁은 화면에서는 원본이 카드 안쪽 여백까지 쓴다. */
+@media (max-width: 640px) {
+  .wide { padding-inline: 0; }
+  .frame { width: calc(100% + 2rem); margin-inline: -1rem; border-inline: 0; border-radius: 0; }
+}

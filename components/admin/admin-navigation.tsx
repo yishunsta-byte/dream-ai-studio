@@ -149,7 +149,8 @@ export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
     const updateOffset = () => {
       const height = Math.ceil(header.getBoundingClientRect().height);
       viewportHeight = Math.min(window.innerHeight, viewport?.height ?? window.innerHeight);
-      const sticky = height > 0 && height <= viewportHeight / 2;
+      // SNS/블로그는 탭 안에 프로그램 화면이 크게 떠서, 메뉴를 고정하면 그 위를 가린다.
+      const sticky = page !== "sns-blog" && height > 0 && height <= viewportHeight / 2;
       menu.dataset.sticky = String(sticky);
       header.dataset.sticky = String(sticky);
       workspace.style.setProperty("--admin-nav-height", `${sticky ? height : 0}px`);
@@ -183,7 +184,7 @@ export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
       delete menu.dataset.sticky;
       delete header.dataset.sticky;
     };
-  }, []);
+  }, [page]);
 
   useLayoutEffect(() => {
     const workspace = navigation.current?.closest("[data-admin-workspace]");
