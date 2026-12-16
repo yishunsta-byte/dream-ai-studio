@@ -90,7 +90,7 @@ function ProgramCard({ id, title, account, opened }: { id: string; title: string
       {loginMayFail(href, window.location.hostname) && <p className={styles.notice}>이 주소는 관리자와 다른 사이트라서 탭 안에서 로그인이 풀릴 수 있어요. 그럴 때는 새 탭에서 열어 주세요. 같은 내 도메인 아래에 두면 탭 안에서도 쓸 수 있어요.</p>}
       <iframe key={`${href}#${reload}`} className={styles.frame} src={href} title={`${title} 화면`}
         sandbox={frameSandbox} allow="clipboard-write" referrerPolicy="no-referrer" />
-      <p className={styles.hint}>화면이 비어 있거나 열리지 않으면 새 탭에서 열어 주세요. 계정 연결처럼 다른 사이트 로그인이 필요한 단계도 새 탭에서 해 주세요.</p>
+      <p className={styles.hint}>화면이 열리지 않거나 로그인이 풀리면 새 탭에서 열어 주세요. 계정 연결처럼 다른 사이트 로그인이 필요한 단계도 새 탭에서 해 주세요.</p>
     </>}
   </article>;
 }
