@@ -21,14 +21,14 @@ describe("admin hub information architecture", () => {
     const nav = html.match(/<nav\b[^>]*aria-label="관리 메뉴"[\s\S]*?<\/nav>/)?.[0];
     expect(nav).toBeDefined();
     const operations = ["admin-image-analysis", "admin-music-analysis", "admin-shorts-analysis", "admin-project-list", "admin-review", "admin-account", "admin-operations-availability", "admin-manual"];
-    expect([...nav!.matchAll(/href="#([^"]+)"/g)].map((match) => match[1])).toEqual(operations);
+    expect([...nav!.matchAll(/href="#([^"]+)"/g)].map((match) => match[1])).toEqual(["admin-home", ...operations]);
     expect(html).toContain('<h1 class="sr-only">관리 화면</h1>');
     expect(nav).not.toContain("콘텐츠 분석기");
     expect(html.indexOf(nav!)).toBeLessThan(html.indexOf('id="admin-image-analysis"'));
     expect(html).not.toContain(' id="admin-style-dna"');
     expect(html).toMatch(/<nav aria-label="이미지 분석 결과 공개"[^>]*><a [^>]*href="#admin-image-publication"/);
     expect(html).toMatch(/<nav aria-label="이미지 분석 결과 공개"[\s\S]*?href="\/admin\/style-dna"/);
-    expect(nav).not.toContain("aria-current=");
+    expect(nav).toContain('href="#admin-home" aria-current="location"');
     for (const id of [...operations, "admin-home", "admin-image-publication", "admin-analysis-results", "admin-api-integrations"]) {
       expect(html.match(new RegExp(`\\bid="${id}"`, "g"))).toHaveLength(1);
       expect(html).toMatch(new RegExp(`<[^>]+id="${id}"[^>]*tabindex="-1"`));
@@ -46,7 +46,9 @@ describe("admin hub information architecture", () => {
     const html = markup({ kind: "unlinked" }, { kind: "closed" });
     expect(html).toContain('aria-label="운영 메뉴"');
     expect(html).not.toContain('id="admin-program-navigation"');
-    expect(html).toMatch(/이미지 분석<\/a>[\s\S]*오디오 분석<\/a>[\s\S]*영상 분석<\/a>[\s\S]*내 프로젝트<\/a>/);
+    const navigation = html.match(/<nav[^>]*aria-label="관리 메뉴"[\s\S]*?<\/nav>/)?.[0];
+    expect(navigation).toMatch(/홈<\/a>[\s\S]*업무<\/button>[\s\S]*자동화<\/button>[\s\S]*설정<\/button>/);
+    expect(navigation?.match(/class="[^"]*secondaryLinks[^"]*"[^>]*\bhidden=""/g)).toHaveLength(3);
     expect(html).toMatch(/id="admin-account"[^>]*>[\s\S]*?<h2 id="admin-menu" tabindex="-1">API키등록·플랫폼연동<\/h2>[\s\S]*?비밀번호 바꾸기[\s\S]*?<section id="admin-api-integrations"[^>]*><h3 id="admin-api-integrations-title" tabindex="-1">API연동<\/h3>/);
     expect(html).not.toMatch(/Style DNA|콘텐츠 분석·공개|>공개 준비<\/button>|id="admin-reference-analysis"/);
     expect(html).toContain("완성본 검수·게시");

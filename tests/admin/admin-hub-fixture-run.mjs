@@ -17,12 +17,16 @@ import styles from "@/components/admin/admin.module.css";
 import "@/app/globals.css";
 import {SessionBoundary} from "@/components/auth/session-boundary";
 import {AdminStyleDnaWorkflow} from "@/components/admin/admin-style-dna-workflow";
+import {AdminHeader} from "@/components/admin/admin-header";
+import {SnsTabProvider} from "@/components/admin/sns-blog-tabs";
+import {SnsBlogPrograms} from "@/components/admin/sns-blog-programs";
 const account = "hub-fixture@example.invalid";
 // 실제 /admin 페이지처럼 .console(관리 화면 어두운 색 변수) 안에 그린다. ?theme=light면 감싸지 않아 앱 기본(밝은) 변수로 대조한다.
 const light = typeof location !== "undefined" && new URLSearchParams(location.search).get("theme") === "light";
 const hub=<AdminHub email={account} projects={{kind:"unlinked"}} home={<AdminOperationsHome />} review={<PublicationHttpQueue initial={{kind:"closed"}}/>}/>;
 // P1-06 원본 Style DNA 전체 화면(/admin/style-dna 페이지 본문): ?page=style-dna. 실제 페이지처럼 공통 세션 경계 안에 그린다.
-const pageName = () => typeof location !== "undefined" ? new URLSearchParams(location.search).get("page") : (globalThis as {__fixturePage?:string}).__fixturePage ?? null;
+const pageName = () => typeof location !== "undefined" ? (location.pathname === "/admin/sns-blog" ? "sns-blog" : new URLSearchParams(location.search).get("page")) : (globalThis as {__fixturePage?:string}).__fixturePage ?? null;
+const platformName = () => typeof location !== "undefined" ? new URLSearchParams(location.search).get("platform") ?? undefined : (globalThis as {__fixturePlatform?:string}).__fixturePlatform;
 // ?page=style-dna-panel: 같은 작업 화면을 c7886a1 관리자 칸(#admin-style-dna) 모양으로 그린다(c7886a1 Style DNA 시험을 그대로 다시 쓰는 용도).
 const makeApplication = () => pageName()==="style-dna"
   ? <SessionBoundary account={account}><AdminStyleDnaWorkflow layout="original" account={account}/></SessionBoundary>
@@ -31,6 +35,10 @@ const makeApplication = () => pageName()==="style-dna"
   // P1-00 관리자 헤더 배정 2: ?page=hub-session은 실제 /admin처럼 공통 세션 경계 안에 관리 화면을 그린다(머리 메뉴 세션 가림 확인용).
   : pageName()==="hub-session"
   ? <SessionBoundary account={account}><div className={styles.console}>{hub}</div></SessionBoundary>
+  : pageName()==="sns-blog"
+  ? <SnsTabProvider platform={platformName()}><div className={styles.console}><div className={styles.workspace} data-admin-workspace>
+      <AdminHeader email={account} page="sns-blog" /><main><SnsBlogPrograms account={account} /></main>
+    </div></div></SnsTabProvider>
   : light ? hub : <div className={styles.console}>{hub}</div>;
 const application=makeApplication();
 `;
@@ -789,7 +797,7 @@ const browser = await build({ ...common, outfile: "fixture.js", stdin: { loader:
   'const shortsPlanMaterialsInput={safeParse:(value:unknown)=>({success:true as const,data:value})};const shortsPlanMaterialsConflict=(..._args:unknown[])=>null;' + app + transport + 'hydrateRoot(document.getElementById("root")!,application);' } });
 const ssr = await build({ ...common, outfile: "fixture.cjs", platform: "node", format: "cjs", stdin: { loader: "tsx", resolveDir: repo, contents:
   'import {renderToString} from "react-dom/server";' + app + "export const markup=renderToString(application);" +
-  "export const markupFor=(page:string)=>{(globalThis as {__fixturePage?:string}).__fixturePage=page; return renderToString(makeApplication());};" } });
+  "export const markupFor=(page:string, platform?:string)=>{Object.assign(globalThis,{__fixturePage:page,__fixturePlatform:platform}); return renderToString(makeApplication());};" } });
 const js = browser.outputFiles.find(file => file.path.endsWith(".js")).text;
 const css = browser.outputFiles.find(file => file.path.endsWith(".css")).text;
 const evaluated = { exports: {} };
@@ -798,8 +806,8 @@ const markup = evaluated.exports.markup;
 const pageMarkups = { "style-dna": evaluated.exports.markupFor("style-dna"), "style-dna-panel": evaluated.exports.markupFor("style-dna-panel") };
 const server = createServer((request, response) => {
   const parsed = new URL(request.url, "http://127.0.0.1"), path = parsed.pathname;
-  const pageMarkup = pageMarkups[parsed.searchParams.get("page")] ?? markup;
-  if (path === "/admin" || path === "/") return response.writeHead(200, { "content-type": "text/html; charset=utf-8",
+  const pageMarkup = path === "/admin/sns-blog" ? evaluated.exports.markupFor("sns-blog", parsed.searchParams.get("platform") ?? undefined) : pageMarkups[parsed.searchParams.get("page")] ?? markup;
+  if (path === "/admin" || path === "/admin/sns-blog" || path === "/") return response.writeHead(200, { "content-type": "text/html; charset=utf-8",
     "content-security-policy": "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; media-src blob: 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" }).end(
     '<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>관리 화면 대역 검수</title><link rel="stylesheet" href="/fixture.css"><body><div id="root">' + pageMarkup + '</div><script src="/fixture.js"></script></body></html>');
   if (path === "/fixture.js") return response.writeHead(200, { "content-type": "application/javascript" }).end(js);

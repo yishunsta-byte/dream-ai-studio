@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { IconName } from "@/components/ui/Icon";
 import { useSessionBoundary } from "@/components/auth/session-boundary";
 import styles from "./admin.module.css";
-import { apiPlatformLabel, contentManagementPath, snsBlogPath, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
+import { apiPlatformLabel, contentManagementPath, snsBlogPath, snsPrograms, homeSectionId, imageAnalysisSection, imageShareSection, reviewSectionId, styleDnaPath } from "./admin-paths";
+import { SnsBlogTabs } from "./sns-blog-tabs";
 
 // 이전 이미지 북마크는 독립 Style DNA 화면으로, 상단 이미지 분석 메뉴는 관리자 본문의 작업실로 연결한다.
 export const analysisPrograms = [
@@ -22,18 +23,28 @@ const legacyOverviewHash = "#admin-overview";
 export const analysisResultsSection = "admin-analysis-results";
 export const accountSettingsId = "admin-account";
 const apiIntegrationsId = "admin-api-integrations";
-const operations = [
+const analyzers = [
   { ...analysisPrograms[0], emoji: "🖼️" },
   { ...analysisPrograms[1], emoji: "🎧" },
   { ...analysisPrograms[2], emoji: "🎬" },
+];
+const work = [
   { id: "admin-project-list", label: "내 프로젝트", emoji: "📁" },
-  { id: "admin-review", label: "완성본 검수·게시", emoji: "✅" },
+  { id: reviewSectionId, label: "완성본 검수·게시", emoji: "✅" },
+];
+const settings = [
   { id: accountSettingsId, label: apiPlatformLabel, emoji: "🔑" },
   { id: "admin-operations-availability", label: "운영 연결 범위", emoji: "🔗" },
   { id: "admin-manual", label: "사용매뉴얼", emoji: "📘" },
-] as const satisfies readonly { id: string; label: string; emoji: string }[];
+];
+const groups = [
+  { id: "work", label: "업무", emoji: "💼" },
+  { id: "automation", label: "자동화", emoji: "⚡" },
+  { id: "settings", label: "설정", emoji: "⚙️" },
+] as const;
+type NavGroup = typeof groups[number]["id"];
 
-const sections = [...operations, { id: homeSectionId }, { id: analysisResultsSection }, { id: imageShareSection }];
+const sections = [...analyzers, ...work, ...settings, { id: homeSectionId }, { id: analysisResultsSection }, { id: imageShareSection }];
 
 function subscribeLocation(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -95,6 +106,16 @@ export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
   const hash = useSyncExternalStore(subscribeLocation, browserHash, serverHash);
   const current = sectionFromHash(hash);
   const currentMenu = current === imageShareSection || current === analysisResultsSection ? reviewSectionId : current;
+  const routeGroup = page === "sns-blog" || (!standalone && analyzers.some(({ id }) => id === currentMenu))
+    ? "automation"
+    : page === "contents" || (!standalone && work.some(({ id }) => id === currentMenu))
+      ? "work"
+      : page === "dev-docs" || (!standalone && settings.some(({ id }) => id === currentMenu))
+        ? "settings"
+        : "home";
+  const route = `${page ?? ""}:${hash}`;
+  const [expanded, setExpanded] = useState<{ route: string; group: NavGroup } | null>(null);
+  const group = expanded?.route === route ? expanded.group : routeGroup;
   const visitedSection = useRef(false);
   const navigation = useRef<HTMLElement>(null);
   // P1-00 배정 2: 메뉴가 머리(ProtectedContent 밖)로 올라갔으므로, 세션이 확인되지 않은 동안(확인 중·오프라인·재확인 실패·계정 변경)
@@ -214,17 +235,46 @@ export function AdminNavigation({ page }: { page?: AdminStandalonePage }) {
     return () => cancelAnimationFrame(frame);
   }, [current, standalone, hash]);
 
+  const sectionHref = (id: string) => `${standalone ? "/admin" : ""}#${id}`;
+  function sectionLink({ id, label, emoji }: { id: string; label: string; emoji: string }, analysis = false) {
+    return <li key={id}><a href={sectionHref(id)} aria-current={!standalone && id === currentMenu ? "location" : undefined}
+      data-analysis={analysis || undefined}>
+      <span className={styles.navEmoji} data-emoji={emoji} aria-hidden="true" />{label}
+    </a></li>;
+  }
+
   return <nav ref={navigation} className={styles.navigation} aria-label="관리 메뉴" hidden={!shown || undefined} inert={!shown || undefined}>
-    <ul className={styles.operationLinks} aria-label="운영 메뉴">
-      {operations.map(({ id, label, emoji }) => <li key={id} className={id === "admin-manual" ? styles.manualNav : undefined}>
-        {/* P1-00-ADMIN-PLATFORM-CONSOLE-OPTION3: 분석 프로그램 세 개는 보라 배경·개별 테두리(3안). 현재 위치는 aria-current로 따로 표시한다. */}
-        <a href={`${standalone ? "/admin" : ""}#${id}`} aria-current={!standalone && id === currentMenu ? "location" : undefined}
-          data-analysis={analysisPrograms.some(program => program.id === id) || undefined}>
+    <ul className={styles.primaryLinks} aria-label="운영 메뉴">
+      <li><a href={sectionHref(homeSectionId)} aria-current={routeGroup === "home" ? "location" : undefined}
+        onClick={() => setExpanded(null)}><span className={styles.navEmoji} data-emoji="🏠" aria-hidden="true" />홈</a></li>
+      {groups.map(({ id, label, emoji }) => <li key={id}>
+        <button type="button" className={styles.groupButton} aria-expanded={group === id}
+          aria-controls={`admin-subnav-${id}`}
+          onClick={() => setExpanded({ route, group: id })}>
           <span className={styles.navEmoji} data-emoji={emoji} aria-hidden="true" />{label}
-        </a>
+        </button>
       </li>)}
+    </ul>
+    <div id="admin-subnav-automation" className={styles.secondaryLinks} hidden={group !== "automation"}>
+      <div className={styles.navGroup}>
+        <span className={styles.navGroupLabel}>분석 도구</span>
+        <ul aria-label="분석 도구">{analyzers.map((entry) => sectionLink(entry, true))}</ul>
+      </div>
+      <div className={styles.navGroup}>
+        <span className={styles.navGroupLabel}>SNS/블로그</span>
+        {page === "sns-blog"
+          ? <SnsBlogTabs />
+          : <ul aria-label="SNS/블로그">{snsPrograms.map(({ id, label }) => <li key={id}>
+            <Link href={`${snsBlogPath}?platform=${id}`} className={styles.snsNav} prefetch={false}>{label}</Link>
+          </li>)}</ul>}
+      </div>
+    </div>
+    <ul id="admin-subnav-work" className={styles.secondaryLinks} aria-label="업무 메뉴" hidden={group !== "work"}>
+      {work.map((entry) => sectionLink(entry))}
       <li><Link href={contentManagementPath} aria-current={page === "contents" ? "page" : undefined} prefetch={false}>콘텐츠 관리</Link></li>
-      <li><Link href={snsBlogPath} className={styles.snsNav} aria-current={page === "sns-blog" ? "page" : undefined} prefetch={false}>SNS/블로그</Link></li>
+    </ul>
+    <ul id="admin-subnav-settings" className={styles.secondaryLinks} aria-label="설정 메뉴" hidden={group !== "settings"}>
+      {settings.map((entry) => sectionLink(entry))}
       <li><Link href="/admin/dev-docs" aria-current={page === "dev-docs" ? "page" : undefined} prefetch={false}>개발 문서 관리</Link></li>
     </ul>
   </nav>;

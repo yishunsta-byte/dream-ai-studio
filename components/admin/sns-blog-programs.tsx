@@ -1,16 +1,10 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Button } from "@/components/ui/primitives";
+import { snsPrograms } from "./admin-paths";
+import { useSnsTab } from "./sns-blog-tabs";
 import styles from "./admin-content-tools.module.css";
-
-const programs = [
-  { id: "threads", label: "쓰레드", title: "Threads 포스팅 자동화" },
-  { id: "instagram", label: "인스타", title: "인스타그램 포스팅 자동화" },
-  { id: "naver-blog", label: "블로그", title: "네이버 블로그 포스팅 자동화" },
-  { id: "tistory", label: "티스토리", title: "티스토리 포스팅 자동화" },
-  { id: "wordpress", label: "워드프레스", title: "워드프레스 포스팅 자동화" },
-];
 
 export function programUrl(input: string, adminOrigin = "") {
   const url = URL.parse(input);
@@ -96,42 +90,14 @@ function ProgramCard({ id, title, account, opened }: { id: string; title: string
 }
 
 export function SnsBlogPrograms({ account }: { account: string }) {
-  const [selected, setSelected] = useState(0);
-  // 한 번 연 탭만 원본을 불러오고, 다른 탭으로 가도 지우지 않는다(쓰던 글이 사라지지 않게).
-  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set([0]));
-  const tabs = useRef<Array<HTMLButtonElement | null>>([]);
-
-  function select(index: number) {
-    setSelected(index);
-    setOpened((before) => before.has(index) ? before : new Set(before).add(index));
-  }
-
-  function moveTab(event: KeyboardEvent<HTMLButtonElement>, current: number) {
-    let next: number;
-    switch (event.key) {
-      case "ArrowRight": next = (current + 1) % programs.length; break;
-      case "ArrowLeft": next = (current + programs.length - 1) % programs.length; break;
-      case "Home": next = 0; break;
-      case "End": next = programs.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    select(next);
-    tabs.current[next]?.focus();
-  }
+  const { selected, opened } = useSnsTab();
 
   return <div className={`${styles.page} ${styles.wide}`}>
     <h1>SNS/블로그</h1>
     <p>따로 설치한 포스팅 자동화 프로그램을 탭 안에서 그대로 쓸 수 있어요.</p>
-    <div className={styles.tabs} role="tablist" aria-label="포스팅 플랫폼">
-      {programs.map((program, index) => <button type="button" role="tab" key={program.id}
-        id={`sns-tab-${program.id}`} aria-controls={`sns-panel-${program.id}`}
-        aria-selected={selected === index} tabIndex={selected === index ? 0 : -1}
-        ref={(node) => { tabs.current[index] = node; }}
-        onClick={() => select(index)} onKeyDown={(event) => moveTab(event, index)}>{program.label}</button>)}
-    </div>
-    {programs.map((program, index) => <section role="tabpanel" key={program.id}
-      id={`sns-panel-${program.id}`} aria-labelledby={`sns-tab-${program.id}`} hidden={selected !== index}>
+    {snsPrograms.map((program, index) => <section role="tabpanel" key={program.id}
+      id={`sns-panel-${program.id}`} aria-labelledby={`sns-tab-${program.id}`}
+      aria-label={program.label} hidden={selected !== index}>
       <ProgramCard id={program.id} title={program.title} account={account} opened={opened.has(index)} />
     </section>)}
   </div>;
