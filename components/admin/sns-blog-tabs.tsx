@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { snsPrograms } from "./admin-paths";
 import styles from "./admin-content-tools.module.css";
 
@@ -19,7 +20,9 @@ export function useSnsTab() {
 }
 
 export function SnsTabProvider({ platform, children }: { platform?: string; children: ReactNode }) {
-  const initial = Math.max(0, snsPrograms.findIndex((program) => program.id === platform));
+  // 뒤로 가기로 다시 열리면 서버 값(platform)은 처음 연 탭이라, 지금 주소의 탭을 먼저 쓴다.
+  const current = useSearchParams()?.get("platform") ?? platform;
+  const initial = Math.max(0, snsPrograms.findIndex((program) => program.id === current));
   const [selected, setSelected] = useState(initial);
   // 열린 프로그램은 탭을 바꿔도 유지해 작성 중인 내용이 사라지지 않게 한다.
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set([initial]));

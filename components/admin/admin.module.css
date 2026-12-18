@@ -181,17 +181,8 @@
 .unavailableList p { margin: var(--sp-1) 0 0; color: var(--fg-muted); font-size: var(--text-sm); }
 .unavailableList li > span { grid-column: 2; grid-row: 1 / span 2; }
 
-@media (max-width: 940px) {
-  .navigation ul { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .operationLinks li { grid-column: span 3; }
-  .operationLinks li:has(> a[data-analysis]) { grid-column: span 4; padding-block-end: var(--sp-2); }
-  .operationLinks .manualNav { grid-column: -4 / -1; margin-inline-start: 0; }
-}
 @media (max-width: 760px) {
-  .operationLinks li { grid-column: span 6; }
-  .operationLinks .manualNav { grid-column: -7 / -1; }
   .navigation a { padding-inline: var(--sp-2); font-size: var(--text-sm); }
-  .operationLinks a[data-analysis] { gap: var(--sp-1); padding-inline: var(--sp-1); }
   .columnHead { display: none; }
   .project { grid-template-columns: minmax(0, 1fr) auto; }
   .projectStatus { grid-column: 2; grid-row: 1; justify-self: end; }
@@ -225,7 +216,7 @@
 
 /* P1-06: 완성본 검수·게시 위 이미지 분석 결과 공개 준비·원본 분석기 링크 */
 .reviewLinks { display: flex; flex-wrap: wrap; gap: 0 var(--sp-4); margin-bottom: var(--sp-3); }
-.operationLinks a.snsNav {
+.navGroup a.snsNav {
   border: 1px solid var(--line-strong);
   border-radius: .55rem;
   background: var(--bg-surface);
