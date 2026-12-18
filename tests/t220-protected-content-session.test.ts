@@ -90,7 +90,7 @@ describe("연결 inventory(정적)", () => {
     const standalone = read("components/admin/admin-standalone.tsx");
     expect(standalone).toMatch(/if \(auth\.kind === "denied"\) \{[\s\S]*redirect\([\s\S]*return <SessionBoundary account=\{auth\.email\}>/);
     expect(standalone).toMatch(/<AdminHeader email=\{auth\.email\} page=\{page\} \/>\s*<main id="main-content" className="content"><ProtectedContent>\{children\(auth\.email\)\}<\/ProtectedContent><\/main>/);
-    for (const path of ["app/admin/contents/page.tsx", "app/admin/sns-blog/page.tsx"]) expect(read(path), path).toMatch(/return <AdminStandalone path=/);
+    for (const path of ["app/admin/contents/page.tsx", "app/admin/sns-blog/page.tsx"]) expect(read(path), path).toMatch(/return <AdminStandalone\b[^>]*\spath=\{?/);
     expect(read("app/admin/page.tsx")).toMatch(/<SessionBoundary account=\{account\}>\s*<ShortsTabGuard \/>\s*<div className=\{styles\.console\}>\s*<AdminHub /);
     const hub = read("components/admin/admin-hub.tsx");
     expect(hub).toMatch(/<ProtectedContent>[^]*<ShortsAccount account=\{email\}><AdminPremierePrograms \/><\/ShortsAccount>/);
