@@ -52,7 +52,7 @@ export function ShortsHome({ resume, goTo, onOpen, onNew, currentId, onDeleted }
         <section className={s.card} aria-labelledby="shorts-home-flow">
           <div className={s.cardHead}>
             <h3 id="shorts-home-flow">🚀 6단계 올인원 제작 워크플로우</h3>
-            <span className={s.cardMeta}>왼쪽 메뉴 순서대로 진행해요</span>
+            <span className={s.cardMeta}>1번부터 순서대로 진행해요</span>
           </div>
           <ol className={s.flowCards}>
             {CARDS.map(card => <li key={card.step} className={s.flowCard}>
